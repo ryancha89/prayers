@@ -302,14 +302,14 @@ it('the panel is short on the sets and tall on the clothes and colours', async (
 
 it('the dice picks a set and some tints; Reset is the artist\'s own look again', async () => {
   await toOutfit();
-  const seq = [0.5, 0.1, 0.5, 0.9];                               // set 3 (spring); the top tinted burgundy (tint 4), the bottom as the set
+  const seq = [0.5, 0.1, 0.5, 0.9];                               // set 4 (denim, index 4 of 8 since 16-11); the top tinted burgundy (tint 4), the bottom as the set
   const rand = jest.spyOn(Math, 'random').mockImplementation(() => seq.shift() ?? 0);
   try {
     await act(async () => byId('character-outfit-dice').props.onPress());
   } finally {
     rand.mockRestore();
   }
-  expect(lastOutfit()).toBe('t=orig:#7A2E3B;b=orig:spring');
+  expect(lastOutfit()).toBe('t=orig:#7A2E3B;b=orig:denim');
   expect(tree.root.find(n => n.props.testID === 'character-outfit-set-custom')).toBeTruthy();
   await act(async () => byId('character-outfit-reset').props.onPress());
   expect(lastOutfit()).toBe('');
@@ -326,7 +326,8 @@ it('a stored set opens worn on its body, and another body\'s set falls back to t
   expect(selected('character-outfit-set-winter')).toBe(true);
   act(() => tree.unmount());
   mockBridge.openCharacterPreview.mockClear();
-  useSubjectsStore.setState({ playerOutfit: 't=orig:denim;b=orig:denim' });    // a men's set on her body
+  useSubjectsStore.setState({ playerOutfit: 't=orig:smart;b=orig:smart' });    // a men's set on her body
+  // (16-11: denim became one of HER painted sets too, so it is no longer a men's-only id)
   await act(async () => { tree = ReactTestRenderer.create(<CharacterSelectScreen />); });
   expect(mockBridge.openCharacterPreview).toHaveBeenCalledWith(expect.objectContaining({ playerOutfit: '' }));
 });

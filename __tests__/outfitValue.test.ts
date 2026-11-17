@@ -23,7 +23,8 @@ describe('the legacy forms', () => {
     expect(parseOutfit('set:school', 'xb_f01')).toEqual({ top: r('orig', 'school'), bottom: r('orig', 'school') });
     expect(parseOutfit('set:jeans', 'xb_f01')).toEqual({ top: orig, bottom: r('jeans') });
     expect(parseOutfit('set:hoodie', 'xb_m01')).toEqual({ top: r('hoodie'), bottom: orig });
-    expect(parseOutfit('set:denim', 'xb_f01')).toEqual({ top: orig, bottom: orig });   // his set on her body
+    expect(parseOutfit('set:denim', 'xb_f01')).toEqual({ top: r('orig', 'denim'), bottom: r('orig', 'denim') });   // 16-11: denim is hers too
+    expect(parseOutfit('set:smart', 'xb_f01')).toEqual({ top: orig, bottom: orig });   // his set on her body
   });
 
   it('s=S;t=T;b=B: the style becomes the variant of each slot left on the artist\'s piece', () => {

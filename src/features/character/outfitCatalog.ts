@@ -89,22 +89,26 @@ export const CATALOG: Record<string, BodyCatalog> = {
       { id: 'hoodie', thumb: require('./assets/outfits/xb_f01/top_hoodie.png') },
       { id: 'knit', thumb: require('./assets/outfits/xb_f01/top_knit.png') },
       { id: 'shirt', thumb: require('./assets/outfits/xb_f01/top_shirt.png') },
+      { id: 'shirt2', thumb: require('./assets/outfits/xb_f01/top_shirt2.png') },  // 16-11, the artist's 2nd outfit
     ],
     bottoms: [
       { id: ORIG, thumb: require('./assets/outfits/xb_f01/bottom_orig.png') },    // "Skirt"
       { id: 'jeans', thumb: require('./assets/outfits/xb_f01/bottom_jeans.png') },
       { id: 'midi', thumb: require('./assets/outfits/xb_f01/bottom_midi.png') },
       { id: 'chinos', thumb: require('./assets/outfits/xb_f01/bottom_chinos.png') },
+      { id: 'wide', thumb: require('./assets/outfits/xb_f01/bottom_wide.png') },   // 16-11, with its own sneakers
     ],
-    painted: ['school', 'winter', 'spring'],
+    painted: ['school', 'winter', 'spring', 'denim'],
     sets: [
       set('original', ORIG, ORIG, require('./assets/outfits/xb_f01/set_original.png')),
       paintedSet('school', require('./assets/outfits/xb_f01/set_school.png')),
       paintedSet('winter', require('./assets/outfits/xb_f01/set_winter.png')),
       paintedSet('spring', require('./assets/outfits/xb_f01/set_spring.png')),
+      paintedSet('denim', require('./assets/outfits/xb_f01/set_denim.png')),
       set('casual', 'hoodie', 'jeans', require('./assets/outfits/xb_f01/set_casual.png')),
       set('campus', 'knit', 'midi', require('./assets/outfits/xb_f01/set_campus.png')),
       set('weekend', 'shirt', 'chinos', require('./assets/outfits/xb_f01/set_weekend.png')),
+      set('studio', 'shirt2', 'wide', require('./assets/outfits/xb_f01/set_studio.png')),
     ],
   },
 };
