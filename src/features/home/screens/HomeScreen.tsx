@@ -213,7 +213,10 @@ export const HomeScreen: React.FC = () => {
           <View>
           {/* Under 스토리 the counsellor grid above is empty, so the story sits right under the tabs. */}
           {showStory && (
-            <StoryHeroCard onOpen={() => { sfx.select(); navigation.navigate('Story', { storyId: 'cheese' }); }} />
+            <StoryHeroCard
+              onOpen={() => { sfx.select(); navigation.navigate('Story', { storyId: 'cheese' }); }}
+              onTalk={() => { sfx.select(); navigation.navigate('CatChat'); }}
+            />
           )}
           {/* Straight into My Room from Home (30-10, "메인화면에 개인실로 가는 것도 만들어줘"), not only
               through the World's door. Recommended only: it is the player's own room, not a category. */}

@@ -75,7 +75,9 @@ const UNITY_SCENERY_SCREENS = new Set(['Journey']);
  */
 // The sleep guide is the same kind of room: its voice and music are the content (sleepAudio.ts).
 // Story (11-01): the cat's voice is the content — no mini player over it, a running journey pauses.
-const SELF_SCORED_SCREENS = new Set(['MeditationRoom', 'SleepGuide', 'Lecture', 'Story']);
+// 'CatChat' is here for the same reason 'Story' is: the cat's voice IS the content, and the app's
+// own bed (or a journey still playing) would talk over him — and over the microphone.
+const SELF_SCORED_SCREENS = new Set(['MeditationRoom', 'SleepGuide', 'Lecture', 'Story', 'CatChat']);
 
 /** Whether the app's own music may play. The splash has a cue of its own and the two would
  *  overlap, so nothing starts until it is done. */

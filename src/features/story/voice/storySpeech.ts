@@ -17,6 +17,15 @@ export interface Listening {
   stop(): void;
 }
 
+export interface ListenOptions {
+  /**
+   * Keep listening while something else is playing through the speaker (the cat's voice), so the
+   * player can simply talk over him. The native side switches the audio session to the voice-chat
+   * mode, which turns echo cancellation ON; without it the recogniser transcribes the cat.
+   */
+  duplex?: boolean;
+}
+
 /**
  * Starts listening. `onText` gets the transcript so far (and once with `final`); `onEnd` fires
  * once, when recognition is over for any reason. Resolves null if it could not start (no
@@ -26,6 +35,7 @@ export async function listen(
   lang: Lang,
   onText: (text: string, final: boolean) => void,
   onEnd: () => void,
+  options: ListenOptions = {},
 ): Promise<Listening | null> {
   if (!Native || !emitter) return null;
   if (Platform.OS === 'android') {
@@ -45,7 +55,19 @@ export async function listen(
     subs.forEach(s => s.remove());
     onEnd();
   }
-  const ok: boolean = await Native.start(lang).catch(() => false);
+  // An older binary's `start` takes the language alone and throws on a second argument; the
+  // keyboard is still there, so a refused start is not an error worth showing.
+  const ok: boolean = await (async () => {
+    try {
+      return await Native.start(lang, { duplex: !!options.duplex });
+    } catch {
+      try {
+        return await Native.start(lang);
+      } catch {
+        return false;
+      }
+    }
+  })();
   if (!ok) {
     ended = true;
     subs.forEach(s => s.remove());

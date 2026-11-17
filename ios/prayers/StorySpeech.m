@@ -8,12 +8,18 @@
  * line to the cat instead of typing it. Apple's Speech framework, on the device when the language
  * supports it (nothing leaves the phone), Apple's servers otherwise.
  *
- *   start(lang) → Promise<boolean>   false: not allowed / not available for that language
+ *   start(lang, {duplex}) → Promise<boolean>   false: not allowed / not available for that language
  *   stop()                            finish: the last result arrives as final
  *   events: StorySpeechResult {text, final}, StorySpeechEnd {error?}
  *
  * The audio session is borrowed for the duration and handed back exactly as it was found, so the
  * cat's voice (react-native-sound) plays as before once the player has spoken.
+ *
+ * `duplex: YES` (the live talk, Prayers::CatLiveTurn) keeps listening WHILE the cat speaks, so the
+ * player can talk over him. That only works with echo cancellation: the mode must be VoiceChat,
+ * because Measurement — right for push-to-talk, where nothing else is playing — turns every bit of
+ * signal processing OFF, and the recogniser would transcribe the cat's own voice coming back out of
+ * the speaker.
  */
 @interface StorySpeech : RCTEventEmitter <RCTBridgeModule>
 @end
@@ -50,15 +56,16 @@ static NSString *LocaleFor(NSString *lang)
   return map[lang] ?: @"ko-KR";
 }
 
-RCT_EXPORT_METHOD(start:(NSString *)lang resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
+RCT_EXPORT_METHOD(start:(NSString *)lang options:(NSDictionary *)options resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 {
+  BOOL duplex = [options[@"duplex"] boolValue];
   [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus status) {
     if (status != SFSpeechRecognizerAuthorizationStatusAuthorized) { resolve(@NO); return; }
     [[AVAudioSession sharedInstance] requestRecordPermission:^(BOOL granted) {
       if (!granted) { resolve(@NO); return; }
       dispatch_async(dispatch_get_main_queue(), ^{
         NSError *err = nil;
-        BOOL ok = [self begin:lang error:&err];
+        BOOL ok = [self begin:lang duplex:duplex error:&err];
         if (!ok && err) NSLog(@"[StorySpeech] could not start: %@", err);
         resolve(@(ok));
       });
@@ -66,7 +73,7 @@ RCT_EXPORT_METHOD(start:(NSString *)lang resolve:(RCTPromiseResolveBlock)resolve
   }];
 }
 
-- (BOOL)begin:(NSString *)lang error:(NSError **)error
+- (BOOL)begin:(NSString *)lang duplex:(BOOL)duplex error:(NSError **)error
 {
   [self teardown:NO];
   _recognizer = [[SFSpeechRecognizer alloc] initWithLocale:[NSLocale localeWithLocaleIdentifier:LocaleFor(lang)]];
@@ -76,8 +83,11 @@ RCT_EXPORT_METHOD(start:(NSString *)lang resolve:(RCTPromiseResolveBlock)resolve
   _prevCategory = session.category;
   _prevMode = session.mode;
   _prevOptions = session.categoryOptions;
+  // VoiceChat: echo cancellation on, so the mic may stay open while he talks. Measurement: no
+  // processing at all, which is the better transcript when nothing else is playing.
+  AVAudioSessionMode mode = duplex ? AVAudioSessionModeVoiceChat : AVAudioSessionModeMeasurement;
   if (![session setCategory:AVAudioSessionCategoryPlayAndRecord
-                        mode:AVAudioSessionModeMeasurement
+                        mode:mode
                      options:AVAudioSessionCategoryOptionDefaultToSpeaker | AVAudioSessionCategoryOptionAllowBluetoothHFP
                        error:error]) return NO;
   [session setActive:YES withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];

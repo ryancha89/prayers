@@ -8,6 +8,7 @@ import { CounselingSubjectScreen } from '../features/counseling/screens/Counseli
 import { UnityEntryScreen } from '../features/counseling/screens/UnityEntryScreen';
 import { LectureScreen } from '../features/philosophy/screens/LectureScreen';
 import { StoryScreen } from '../features/story/screens/StoryScreen';
+import { CatChatScreen } from '../features/story/screens/CatChatScreen';
 import { CounselingRoomScreen } from '../features/counseling/screens/CounselingRoomScreen';
 import { AddSubjectScreen } from '../features/subjects/screens/AddSubjectScreen';
 import { CharacterSelectScreen } from '../features/character/screens/CharacterSelectScreen';
@@ -159,6 +160,9 @@ export const RootNavigator: React.FC = () => {
     {/* No swipe-back: a drag turns the lecture room's camera (LECTURE_CAMERA); the top bar's back is the way out. */}
     <Stack.Screen name="Lecture" component={LectureScreen} options={{ animation: 'fade', gestureEnabled: false }} />
     <Stack.Screen name="Story" component={StoryScreen} options={{ animation: 'fade', gestureEnabled: false }} />
+    {/* Talking to the cat out loud. No swipe-back: a tap anywhere cuts him off mid-sentence, and
+        leaving has to go through the top bar so the talk can end with his look back at it. */}
+    <Stack.Screen name="CatChat" component={CatChatScreen} options={{ animation: 'fade', gestureEnabled: false }} />
     <Stack.Screen name="Legal" component={LegalScreen} />
     <Stack.Screen name="CounselorDetail" component={CounselorDetailScreen} />
     <Stack.Screen name="CounselingSubject" component={CounselingSubjectScreen} />

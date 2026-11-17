@@ -134,6 +134,8 @@ export type RootStackParamList = {
   /** An interactive story (Home 스토리 tab) — 「수호신 치즈냥이」 chapter 1. The name is load-bearing:
    *  App.tsx lists it in SELF_SCORED_SCREENS (the cat's voice is the content). */
   Story: { storyId: 'cheese' } | undefined;
+  /** Talking to the cat out loud, outside the story (CatChatScreen). */
+  CatChat: undefined;
   /** Loading screen that boots the (mock) Unity room, spec §17. */
   UnityEntry: {
     counselorId: string;

@@ -21,8 +21,10 @@ import {
 import { storyTurn, type TurnError } from '../api/storyApi';
 import { useStoryStore } from '../store/storyStore';
 import * as voice from '../voice/storyVoice';
+import * as liveVoice from '../voice/liveVoice';
 import * as speech from '../voice/storySpeech';
-import type { Beat, ProgressChoice } from '../types';
+import { useLiveTalk } from '../voice/useLiveTalk';
+import type { Beat, ProgressChoice, TurnResult } from '../types';
 
 const STORY = 'cheese';
 const TYPE_MS = 32;
@@ -59,6 +61,10 @@ export const StoryScreen: React.FC = () => {
   const resetChapter = useStoryStore(s => s.reset);
   const voiceOn = useStoryStore(s => s.voice);
   const setVoice = useStoryStore(s => s.setVoice);
+  const handsFree = useStoryStore(s => s.handsFree);
+  const setHandsFree = useStoryStore(s => s.setHandsFree);
+  const bargeIn = useStoryStore(s => s.bargeIn);
+  const setCatName = useStoryStore(s => s.setCatName);
 
   const [state, setState] = useState<StoryState>(() => saved?.state ?? initialState(script));
   const [phase, setPhase] = useState<Phase>({ kind: 'title' });
@@ -187,7 +193,9 @@ export const StoryScreen: React.FC = () => {
     if (beat?.role === 'cat' && beat.mood === 'quiet') blinkUntil = Date.now() + 650;
     const id = setInterval(() => {
       const now = Date.now();
-      const speakingNow = beat?.role === 'cat' && (voice.speaking() ? voice.level() > 0.12 : talkingTyping());
+      const speakingNow = liveVoice.speaking()
+        ? liveVoice.level() > 0.12
+        : beat?.role === 'cat' && (voice.speaking() ? voice.level() > 0.12 : talkingTyping());
       if (now >= nextBlink && !speakingNow) {
         blinkUntil = now + 140;
         nextBlink = now + 2600 + Math.random() * 3200;
@@ -291,6 +299,102 @@ export const StoryScreen: React.FC = () => {
     silenceRef.current = setTimeout(() => listenRef.current?.stop(), 6000);
   };
 
+  // ── hands-free free talk ─────────────────────────────────────────────────────────────────
+  // The same free talk, SPOKEN: the server streams his answer sentence by sentence, each with its
+  // own voice clip (cat_chat/live), and the mic opens itself again the moment he stops — so a
+  // stretch of free talk takes no taps at all. The scripted beats are untouched: this only runs
+  // while `phase.kind === 'free'`, and a turn that moves the story hands straight back to them.
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const liveLines = useRef<{ kind: 'action' | 'say'; text: string }[]>([]);
+  const pendingAction = useRef<string | null>(null);
+  const pendingJump = useRef<string | null>(null);
+  const lastSaid = useRef('');
+
+  const talk = useLiveTalk({
+    lang,
+    stage: state.stage,
+    catName: state.catName,
+    duplex: bargeIn,
+    getHistory: () => historyForServer(stateRef.current),
+    onSaid: text => {
+      setError(null);
+      lastSaid.current = text;
+      liveLines.current = [];
+      pendingAction.current = null;
+      setLastMine(text);
+      setLastCat(null);
+      const before = said(stateRef.current, text);
+      stateRef.current = before;
+      setState(before);
+    },
+    onAction: text => {
+      liveLines.current.push({ kind: 'action', text });
+      pendingAction.current = text;
+    },
+    onCatLine: text => {
+      liveLines.current.push({ kind: 'say', text });
+      const action = pendingAction.current ?? undefined;
+      pendingAction.current = null;
+      // Shown, not typed out: he is already saying it, and a typewriter would lag his voice.
+      setLastCat({ role: 'cat', text, action });
+      setTyped(text.length);
+    },
+    onMeta: meta => {
+      const result: TurnResult = {
+        lines: liveLines.current.slice(), intent: meta.intent, name: meta.name,
+        mood: meta.mood, suggestions: meta.suggestions,
+      };
+      if (!result.lines.some(l => l.kind === 'say')) return;
+      const out = answered(script, stateRef.current, result);
+      if (meta.name && meta.name !== stateRef.current.catName) {
+        setCatName(meta.name);
+        flash(t('story.named', { name: meta.name }));
+      }
+      stateRef.current = out.state;
+      setState(out.state);
+      saveState(script.id, out.state);
+      // The scene that this turn opened waits until he has finished saying his line.
+      pendingJump.current = out.then;
+    },
+    onError: kind => setError({ kind, text: lastSaid.current }),
+  });
+  const talkRef = useRef(talk);
+  talkRef.current = talk;
+
+  // Hands-free runs only on a free-talk stretch; a beat, the title card or the end card stops it.
+  useEffect(() => {
+    if (phase.kind !== 'free' || !handsFree) {
+      talkRef.current.stop();
+      return;
+    }
+    if (!pendingJump.current) talkRef.current.start();
+  }, [phase.kind, handsFree, state.stage]);
+
+  // A turn that moved the story on: play that scene once his voice has stopped.
+  useEffect(() => {
+    if (!handsFree) return;
+    const id = setInterval(() => {
+      const node = pendingJump.current;
+      if (!node || !liveVoice.idle() || talkRef.current.state === 'thinking') return;
+      pendingJump.current = null;
+      talkRef.current.stop();
+      if (node === 'stayed') flash(t('story.stayed', { name: catLabel }));
+      show(jump(stateRef.current, node));
+    }, 250);
+    return () => clearInterval(id);
+  }, [handsFree, show, flash, t, catLabel]);
+
+  const liveStatus = () => {
+    if (talk.heard.trim()) return talk.heard;
+    switch (talk.state) {
+      case 'listening': return t('cat.listening');
+      case 'thinking': return t('cat.thinking', { name: catLabel });
+      case 'speaking': return t('cat.tapToCutIn');
+      default: return t('cat.micIdle');
+    }
+  };
+
   const choose = (p: ProgressChoice) => {
     sfx.select();
     Keyboard.dismiss();
@@ -337,6 +441,11 @@ export const StoryScreen: React.FC = () => {
           accessibilityRole="button" accessibilityLabel={t('story.log')}>
           <Icon name="book" size={18} color="#fff" />
         </Pressable>
+        <Pressable hitSlop={10} style={styles.roundBtn} onPress={() => { sfx.tap(); setHandsFree(!handsFree); }}
+          accessibilityRole="switch" accessibilityState={{ checked: handsFree }}
+          accessibilityLabel={t('story.handsFree')}>
+          <Icon name="mic" size={18} color={handsFree ? CAT_ORANGE : 'rgba(255,255,255,0.4)'} />
+        </Pressable>
         <Pressable hitSlop={10} style={styles.roundBtn} onPress={() => setVoice(!voiceOn)}
           accessibilityRole="switch" accessibilityState={{ checked: voiceOn }}
           accessibilityLabel={t(voiceOn ? 'story.voiceOff' : 'story.voiceOn')}>
@@ -372,6 +481,13 @@ export const StoryScreen: React.FC = () => {
                     {t(error.kind === 'limit' ? 'story.limit' : error.kind === 'offline' ? 'story.offline' : 'story.error')}
                   </Text>
                   {error.kind !== 'limit' && <Text style={styles.errorRetry}>{t('story.retry')}</Text>}
+                </Pressable>
+              )}
+              {handsFree && (
+                <Pressable style={styles.liveRow} onPress={() => talk.interrupt()}
+                  accessibilityRole="button" accessibilityLabel={t('cat.tapToCutIn')}>
+                  {talk.state === 'listening' && <View style={styles.liveDot} />}
+                  <Text style={styles.liveText} numberOfLines={2}>{liveStatus()}</Text>
                 </Pressable>
               )}
               <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
@@ -658,6 +774,9 @@ const styles = StyleSheet.create({
   more: { position: 'absolute', right: spacing.lg, bottom: 6, color: 'rgba(255,255,255,0.55)', fontSize: 14 },
   dots: { flexDirection: 'row', gap: 6, paddingVertical: spacing.sm },
   dot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#FFF6EC' },
+  liveRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 20, paddingHorizontal: 2 },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: CAT_ORANGE },
+  liveText: { ...typography.caption, color: 'rgba(255,255,255,0.72)', flex: 1 },
   chips: { gap: spacing.sm, paddingVertical: 2 },
   chip: {
     flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: spacing.md, paddingVertical: 9,

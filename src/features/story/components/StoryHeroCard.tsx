@@ -17,7 +17,7 @@ const CAT_ORANGE = '#F0954A';
  * this is (a story you talk your way through), the seven chapters with the open one lit, and one
  * button that says exactly what it will do — start, continue where you left off, or watch again.
  */
-export const StoryHeroCard: React.FC<{ onOpen(): void }> = ({ onOpen }) => {
+export const StoryHeroCard: React.FC<{ onOpen(): void; onTalk?(): void }> = ({ onOpen, onTalk }) => {
   const t = useT();
   const inProgress = useStoryStore(s => !!s.saves['cheese-1']?.state.log.length);
   const done = useStoryStore(s => !!s.done['cheese-1']);
@@ -52,9 +52,23 @@ export const StoryHeroCard: React.FC<{ onOpen(): void }> = ({ onOpen }) => {
           })}
           <Text style={styles.chapterHint}>{t('story.howTo')}</Text>
         </View>
-        <View style={styles.cta}>
-          <Icon name="play" size={12} color="#1A1330" />
-          <Text style={styles.ctaText}>{cta}</Text>
+        <View style={styles.ctaRow}>
+          <View style={styles.cta}>
+            <Icon name="play" size={12} color="#1A1330" />
+            <Text style={styles.ctaText}>{cta}</Text>
+          </View>
+          {/* Straight into talking to him, with no chapter in the way (CatChatScreen). */}
+          {onTalk && (
+            <Pressable
+              testID="home-story-cheese-talk"
+              accessibilityRole="button"
+              accessibilityLabel={t('story.liveTalk')}
+              onPress={e => { e.stopPropagation(); onTalk(); }}
+              style={({ pressed }) => [styles.talk, pressed && styles.pressed]}>
+              <Icon name="mic" size={13} color={CAT_ORANGE} />
+              <Text style={styles.talkText} numberOfLines={1}>{t('story.liveTalk')}</Text>
+            </Pressable>
+          )}
         </View>
       </View>
     </Pressable>
@@ -84,9 +98,16 @@ const styles = StyleSheet.create({
   chapterDone: { backgroundColor: colors.gold },
   chapterNum: { ...typography.tiny, color: '#2A1406', fontWeight: '800' },
   chapterHint: { ...typography.tiny, color: colors.textSecondary, marginLeft: spacing.sm, flexShrink: 1 },
+  ctaRow: { flexDirection: 'row', gap: spacing.sm },
   cta: {
-    flexDirection: 'row', gap: spacing.sm, height: 46, borderRadius: 23, alignItems: 'center',
+    flex: 1, flexDirection: 'row', gap: spacing.sm, height: 46, borderRadius: 23, alignItems: 'center',
     justifyContent: 'center', backgroundColor: colors.gold,
   },
+  talk: {
+    flexDirection: 'row', gap: 6, height: 46, borderRadius: 23, alignItems: 'center',
+    justifyContent: 'center', paddingHorizontal: spacing.lg, borderWidth: 1,
+    borderColor: 'rgba(240,149,74,0.6)', backgroundColor: 'rgba(240,149,74,0.12)', maxWidth: '55%',
+  },
+  talkText: { ...typography.caption, color: CAT_ORANGE, fontWeight: '700' },
   ctaText: { ...typography.bodyStrong, color: '#1A1330' },
 });
