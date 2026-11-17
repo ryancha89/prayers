@@ -64,6 +64,25 @@ def main():
     meshes = [o for o in arm.children if o.type == 'MESH']
 
     # Bake the pose into the skeleton, so the FBX's bind pose is the cat as the room shows him.
+    #
+    # BOTH HALVES OR NEITHER. `pose.armature_apply` makes the pose the new REST pose — and the mesh
+    # data is still the one the artist authored, so it binds to the new rest with no deformation at
+    # all and the cat stands up again. (Measured: the sit is 0.700 m, and the FBX came out 0.713 m —
+    # the standing height — and he stood on the sofa in the first Unity render.) So each mesh's
+    # armature modifier is APPLIED first, while the pose is on, which writes the posed shape into
+    # the mesh; the modifier is then put back, and only then does the rest pose follow.
+    for m in meshes:
+        mod = next((x for x in m.modifiers if x.type == 'ARMATURE'), None)
+        if mod is None:
+            continue
+        name, target = mod.name, mod.object
+        bpy.ops.object.select_all(action='DESELECT')
+        bpy.context.view_layer.objects.active = m
+        m.select_set(True)
+        bpy.ops.object.modifier_apply(modifier=name)
+        again = m.modifiers.new(name, 'ARMATURE')
+        again.object = target
+
     bpy.ops.object.select_all(action='DESELECT')
     bpy.context.view_layer.objects.active = arm
     arm.select_set(True)
