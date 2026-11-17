@@ -8,6 +8,9 @@ import {
   CardsGesture,
   CharacterInitPayload,
   CharacterViewPayload,
+  CheeseInitPayload,
+  CheeseStatePayload,
+  CheeseVoicePayload,
   GardenBridge,
   GardenGrowPayload,
   GardenInitPayload,
@@ -113,6 +116,13 @@ export class NativeUnityBridge implements UnityBridge, WorldBridge, MyRoomBridge
   private lectureRetry: ReturnType<typeof setTimeout> | null = null;
   private lectureTries = 0;
   private lectureState?: LectureStatePayload;
+  /** The cat's room (17-11): the lecture room's open-until-answered rule. The STATE is remembered
+   *  for the same reason — the player can start talking while CheeseRoom.unity is still loading. */
+  private cheeseInit?: CheeseInitPayload;
+  private cheesePending = false;
+  private cheeseRetry: ReturnType<typeof setTimeout> | null = null;
+  private cheeseTries = 0;
+  private cheeseState?: CheeseStatePayload;
   /** The character preview (26-10): the lecture room's open-until-answered rule, plus the camera
    *  switch, remembered so a CHARACTER_READY that lands after the tap still gets it. */
   private characterInit?: CharacterInitPayload;
@@ -206,6 +216,7 @@ export class NativeUnityBridge implements UnityBridge, WorldBridge, MyRoomBridge
     this.clearJourneyRetry();
     this.clearMeditationRetry();
     this.clearLectureRetry();
+    this.clearCheeseRetry();
     this.clearCharacterRetry();
     this.clearWorldRetry();
     this.clearMyRoomRetry();
@@ -430,6 +441,79 @@ export class NativeUnityBridge implements UnityBridge, WorldBridge, MyRoomBridge
     this.clearLectureRetry();
     try {
       if (this.view) this.post({ type: 'LECTURE_END' });
+    } catch {}
+    this.ready = false;
+  }
+
+  /**
+   * Open the cat's room (the live talk). Posts directly and repeats until CHEESE_READY, for exactly
+   * the reasons openMeditationRoom gives — this room never sends UNITY_READY either.
+   */
+  openCheeseRoom(init: CheeseInitPayload): void {
+    this.beginScene('CHEESE_READY');
+    this.cheeseInit = init;
+    this.cheesePending = true;
+    this.cheeseTries = 0;
+    this.cheeseState = undefined;
+    devlog('[unity-bridge] CHEESE_INIT');
+    this.post({ type: 'CHEESE_INIT', payload: init });
+    this.armCheeseRetry();
+  }
+
+  private armCheeseRetry(): void {
+    this.clearCheeseRetry();
+    this.cheeseRetry = setTimeout(() => {
+      this.cheeseRetry = null;
+      if (!this.cheesePending || !this.view || !this.cheeseInit) return;
+      if (this.cheeseTries >= MEDITATION_MAX_TRIES) {
+        devlog(`[unity-bridge] no CHEESE_READY after ${this.cheeseTries} retries — staying on the plate`);
+        return;
+      }
+      this.cheeseTries += 1;
+      devlog(`[unity-bridge] CHEESE_INIT (retry ${this.cheeseTries})`);
+      this.post({ type: 'CHEESE_INIT', payload: this.cheeseInit });
+      this.armCheeseRetry();
+    }, MEDITATION_RETRY_MS);
+  }
+
+  private clearCheeseRetry(): void {
+    if (this.cheeseRetry !== null) {
+      clearTimeout(this.cheeseRetry);
+      this.cheeseRetry = null;
+    }
+  }
+
+  /** What the talk is doing. Posted at once when there is a view, remembered for CHEESE_READY. */
+  sendCheeseState(payload: CheeseStatePayload): void {
+    this.cheeseState = payload;
+    if (this.view) this.post({ type: 'CHEESE_STATE', payload });
+  }
+
+  /** The sentence that just started playing, with its envelope. NOT remembered: a line replayed
+   *  after the room finally loads would move his mouth to audio that has already finished. */
+  sendCheeseVoice(payload: CheeseVoicePayload): void {
+    if (this.view) this.post({ type: 'CHEESE_VOICE', payload });
+  }
+
+  /** The player's drag. Straight through; only the latest matters. */
+  sendCheeseLook(camera: { zoom: number; yaw: number; pitch: number }): void {
+    const clamp = (v: number, lo: number, hi: number) => (Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : 0);
+    if (this.view) {
+      this.postLive({
+        type: 'CHEESE_LOOK',
+        payload: { zoom: clamp(camera.zoom, 0, 1), yaw: clamp(camera.yaw, -1, 1), pitch: clamp(camera.pitch, -1, 1) },
+      });
+    }
+  }
+
+  /** Leaving the cat's room. Idempotent, and safe when Unity never booted. */
+  closeCheeseRoom(): void {
+    if (this.expectedReady !== 'CHEESE_READY') return;
+    this.cheesePending = false;
+    this.cheeseState = undefined;
+    this.clearCheeseRetry();
+    try {
+      if (this.view) this.post({ type: 'CHEESE_END' });
     } catch {}
     this.ready = false;
   }
@@ -1252,6 +1336,11 @@ export class NativeUnityBridge implements UnityBridge, WorldBridge, MyRoomBridge
       this.post({ type: 'LECTURE_INIT', payload: this.lectureInit });
       this.armLectureRetry();
     }
+    if (this.cheesePending && this.cheeseInit) {
+      devlog('[unity-bridge] CHEESE_INIT (view registered)');
+      this.post({ type: 'CHEESE_INIT', payload: this.cheeseInit });
+      this.armCheeseRetry();
+    }
     if (this.characterPending && this.characterInit) {
       devlog('[unity-bridge] CHARACTER_INIT (view registered)');
       this.post({ type: 'CHARACTER_INIT', payload: this.characterInit });
@@ -1421,6 +1510,15 @@ export class NativeUnityBridge implements UnityBridge, WorldBridge, MyRoomBridge
       if (this.characterInit) this.post({ type: 'CHARACTER_SET', payload: this.characterInit });
       if (this.characterTracking) this.post({ type: 'CHARACTER_TRACKING', payload: { on: true } });
       if (this.characterView) this.post({ type: 'CHARACTER_VIEW', payload: this.characterView });
+      this.replayViewInsets();
+      this.ready = true;
+      this.everReady = true;
+      this.clearInitRetry();
+    }
+    if (event.type === 'CHEESE_READY') {
+      this.cheesePending = false;
+      this.clearCheeseRetry();
+      if (this.cheeseState) this.post({ type: 'CHEESE_STATE', payload: this.cheeseState });
       this.replayViewInsets();
       this.ready = true;
       this.everReady = true;

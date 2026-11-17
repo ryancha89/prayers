@@ -12,6 +12,8 @@ import { GradientScrim } from '../../../shared/components/GradientScrim';
 import { sfx } from '../../../shared/audio/sfx';
 import { useLang, useT } from '../../../shared/i18n';
 import { StoryScene } from '../components/StoryScene';
+import { UnityHost } from '../../counseling/components/UnityHost';
+import { useCheeseRoom } from '../unity/cheeseRoom';
 import type { Expression } from '../data/plates';
 import { useStoryStore } from '../store/storyStore';
 import { talkSummary, type TalkSummary } from '../api/catLiveApi';
@@ -70,6 +72,8 @@ export const CatChatScreen: React.FC = () => {
   const catLabel = storedName || t('story.cat');
 
   const append = useCallback((entry: LogEntry) => setLog(l => [...l, entry]), []);
+  /** Held in a ref because `talk`'s callbacks are built once and the room is not. */
+  const roomRef = useRef<ReturnType<typeof useCheeseRoom> | null>(null);
 
   const talk = useLiveTalk({
     lang,
@@ -91,9 +95,11 @@ export const CatChatScreen: React.FC = () => {
       setAction(text);
       append({ role: 'action', text });
     },
-    onCatLine: text => {
+    onCatLine: (text, clip) => {
       setCatLine(text);
       append({ role: 'cat', text });
+      // The 3D cat's mouth runs on the clip's envelope: the audio plays here, not in Unity.
+      roomRef.current?.sentence(text, clip);
     },
     onMeta: meta => {
       setMood(meta.mood);
@@ -102,6 +108,12 @@ export const CatChatScreen: React.FC = () => {
     },
     onError: kind => setError(t(kind === 'limit' ? 'story.limit' : kind === 'offline' ? 'story.offline' : 'story.error')),
   });
+
+  // THE 3D CAT (17-11). Unity is the cat on the sofa; this screen keeps the microphone, the words
+  // and the voice. The drawn plate below stays until CHEESE_READY — and for good if Unity never
+  // answers, which is the lecture room's rule and the reason a missing room is not a blank screen.
+  const room = useCheeseRoom({ lang, catName: storedName ?? '', state: talk.state });
+  roomRef.current = room;
 
   // His face: the mouth follows the loudness of what he is saying, eyes blink in the gaps.
   useEffect(() => {
@@ -178,7 +190,8 @@ export const CatChatScreen: React.FC = () => {
 
   return (
     <View style={styles.root}>
-      <StoryScene plate="sofa" expression={expression} />
+      {room.attempted && <UnityHost style={StyleSheet.absoluteFill} />}
+      {!room.ready && <StoryScene plate="sofa" expression={expression} />}
       <GradientScrim height={440} opacity={0.94} />
 
       {/* Tapping him cuts him off — the only way to interrupt that works on every phone. */}

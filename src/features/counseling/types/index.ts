@@ -330,6 +330,22 @@ export type RNToUnityEvent =
   | { type: 'LECTURE_STATE'; payload: LectureStatePayload }
   /** Leaving the lecture room. */
   | { type: 'LECTURE_END' }
+  /** Open the cat's room (17-11): the live talk with Cheese, in 3D. Like LECTURE_INIT — the
+   *  microphone, the words and the voice are this app's; Unity is the cat on the sofa. Repeated
+   *  until CHEESE_READY. */
+  | { type: 'CHEESE_INIT'; payload: CheeseInitPayload }
+  /** What the talk is doing, in useLiveTalk's own words: he looks at you while `listening`, away
+   *  while `thinking`, and only `speaking` opens his mouth. Sent on every change, replayed on
+   *  CHEESE_READY. */
+  | { type: 'CHEESE_STATE'; payload: CheeseStatePayload }
+  /** The envelope of the sentence just started (tts/url's `envelope`), because THIS APP plays the
+   *  audio and Unity never hears it. `key` changes per sentence — a live turn streams them one at a
+   *  time — and the mouth's clock restarts with it; `startAt` is seconds already played. */
+  | { type: 'CHEESE_VOICE'; payload: CheeseVoicePayload }
+  /** The player's drag: zoom 0..1 (0.5 = the plate's shot), yaw/pitch −1..1. Streamed. */
+  | { type: 'CHEESE_LOOK'; payload: { zoom: number; yaw: number; pitch: number } }
+  /** Leaving the cat's room. */
+  | { type: 'CHEESE_END' }
   /** Open the character preview behind the character screen (26-10). Repeated until CHARACTER_READY. */
   | { type: 'CHARACTER_INIT'; payload: CharacterInitPayload }
   /** Swap the previewed body as the player taps a card. */
@@ -952,6 +968,27 @@ export interface LectureStatePayload {
   atQuestion: boolean;
 }
 
+export interface CheeseInitPayload {
+  lang: string;
+  /** What the player named him; the room shows no text, so it is only logged. */
+  catName: string;
+}
+
+export interface CheeseStatePayload {
+  /** useLiveTalk's TalkState, spelled the same on both sides. */
+  state: 'off' | 'listening' | 'thinking' | 'speaking';
+  /** His last mood from the server's `meta` ('' = unchanged). */
+  mood: string;
+}
+
+export interface CheeseVoicePayload {
+  key: string;
+  fps: number;
+  /** 0–100 per frame, as the server measured the clip. */
+  levels: number[];
+  startAt: number;
+}
+
 export interface MeditationStatePayload {
   state: 'idle' | 'breathing' | 'paused' | 'done';
   inMs: number;
@@ -1006,6 +1043,8 @@ export type UnityToRNEvent =
   | { type: 'MEDITATION_READY' }
   /** The lecture room is on screen — the lecture screen fades its portrait out over it. */
   | { type: 'LECTURE_READY' }
+  /** The cat's room is on screen — the talk screen fades its drawn plate of him out over it. */
+  | { type: 'CHEESE_READY' }
   /** The character preview is on screen — the character screen fades its card art out over it. */
   | { type: 'CHARACTER_READY' }
   /** The creator's body for `id` is mounted AND drawn (27-10): a card switch's indicator waits for it. */

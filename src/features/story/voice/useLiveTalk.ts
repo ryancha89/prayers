@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Lang } from '../../../shared/i18n';
 import { devlog } from '../../../shared/devlog';
-import type { LiveError, LiveEvent, LiveTurn } from '../api/catLiveApi';
+import type { LiveClip, LiveError, LiveEvent, LiveTurn } from '../api/catLiveApi';
 import { liveTurn } from '../api/catLiveApi';
 import * as liveVoice from './liveVoice';
 import * as speech from './storySpeech';
@@ -43,8 +43,9 @@ export interface LiveTalkOptions {
   getHistory: () => { role: string; text: string }[];
   /** The player's line, as it was understood. */
   onSaid: (text: string) => void;
-  /** One of his sentences, as it starts being spoken. */
-  onCatLine: (text: string) => void;
+  /** One of his sentences, as it starts being spoken. `clip` is the audio being played, whose
+   *  `envelope` is the only thing a 3D cat can lip-sync to — the audio itself never leaves RN. */
+  onCatLine: (text: string, clip?: LiveClip | null) => void;
   /** His stage direction for this turn (at most one), before the first line. */
   onAction?: (text: string) => void;
   /** The end of a turn: what it meant, how he took it, what the player might say next. */
@@ -261,7 +262,7 @@ export function useLiveTalk(opts: LiveTalkOptions) {
   // His queue running dry is the end of his turn: the mic opens itself again.
   useEffect(() => {
     liveVoice.configure({
-      onSpeak: text => o.current.onCatLine(text),
+      onSpeak: (text, clip) => o.current.onCatLine(text, clip),
       onEmpty: () => {
         if (!active.current || turn.current) return;
         setPhase('listening');

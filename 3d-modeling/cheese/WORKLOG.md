@@ -53,3 +53,60 @@ python3 -I 3d-modeling/cheese/scripts/export_story_assets.py 3d-modeling/cheese/
 - 털 표현은 정점 색 + 약한 SSS. 털 카드/헤어 파티클은 없다.
 - 후면 무늬는 참고서에서도 '검토용 초안' — 이번 렌더 컷에 뒷모습은 나오지 않는다.
 - 2~7장 장소(창가 방석 장면, 비 오는 현관, 꿈속 골목, 보호소)는 미제작.
+
+## 2026-11-16 — the artist's Cheese
+
+A modelled Cheese arrived (`Cat.rar`, 16-11): a chibi monk cat — straw hat, robe, prayer beads,
+yin-yang — 5 meshes, 17 k vertices, one 8 MB atlas, authored in centimetres at 71.3 cm. He stands
+0.713 m, within 3 cm of the procedural Cheese's sitting height (0.684 m), so he needed no rescaling
+beyond cm → m.
+
+What he arrived without: **no armature, no vertex groups, no shape keys, one painted face.**
+
+1. `scripts/rig_artist_cat.py` → `source/cat_artist_rigged.blend`. A 10-bone skeleton
+   (Root / Hips / Spine / Chest / Head / Hat + two legs) measured from the delivery, bound with
+   automatic weights. The heat map leaves pockets empty (inside the robe, under the paws — 1241
+   vertices on the body mesh); those copy the nearest weighted vertex, so **0 are left unweighted**.
+   The delivery also carries image blocks pointing at the artist's own folders, and `pack_all()`
+   refuses the whole file over them — they are dropped first.
+2. `scripts/artist_cat.py` answers the same call as `cheese_cat.build_cat(coll, pose, expr)` and
+   poses that rig: `sit` for four plates, `loaf` for the nap. `build_cheese_home.py` now takes
+   `cat=artist` (the default is still the procedural cat), and `head_rect` walks every mesh under
+   the root instead of expecting `Cheese_Body`, since the artist's meshes hang off the armature.
+3. Expressions. His face is painted into the atlas and the UVs are scattered per polygon — one eye's
+   44 faces span the whole 0..1 square — so there is no island to repaint.
+   - `blink` is **dropped**: his eyes are already shut in a happy ^^ and there is nothing to close.
+     `StoryScene` falls back to the idle crop for any variant a plate does not carry, so the story
+     still runs; the blink timer in `StoryScreen` simply shows idle.
+   - `talk` and `smug` are **modelled**: a small dark mouth just off the muzzle (nose tip measured at
+     (0, −9.49, 54.27); the head surface is at y −8.9 at z 52). It rides the Head bone the way the
+     skinned meshes do — plain parent + armature modifier + one vertex group. Bone parenting puts
+     the child at the bone's TAIL and fights the rig's 0.01 scale; the first try put his mouth on
+     his chest.
+
+Traps worth keeping: `place_cat()` overwrites the ROOT's scale with its own 0.95, so the cm → m
+scale must go on the armature (or the meshes), never the root — at root level it silently made a
+67 m cat and the plate rendered as an empty room.
+
+## 2026-11-17 — the cat goes into Unity
+
+The live talk (`cat_chat/live`) needs a cat who answers in real time; a plate cannot look at you,
+turn its head, or keep its mouth in time with a line the server wrote a second ago. So:
+
+1. `scripts/export_cheese_unity.py` writes the rigged artist cat as one FBX into the Unity project's
+   character layout (`Saju/Assets/Art/1.character/cheese/`), plus the atlas. Three decisions are in
+   its docstring; two traps are worth repeating here:
+   - **The sit is baked as the rest pose** (`pose.armature_apply`). He has no clips, so a bind pose
+     of the standing monk would put a standing cat in a room whose every plate has him sitting.
+   - **Baking the pose moves the geometry off the floor.** `artist_cat` measures the POSED cat and
+     drops him onto z = 0; after the bake the undeformed vertices sit 7.8 cm higher, so the floor is
+     found again *after* the bake and only the ARMATURE is moved — moving the armature and its mesh
+     children both shifted him twice (floor ended at −0.078 instead of 0).
+   Verified by re-importing the FBX: `CheeseRig` 10 bones, 6 skinned meshes incl. `Cheese_Mouth`,
+   0.713 m tall, floor at 0, materials `CheeseArtist` + `Cheese_MouthMat`.
+2. `build_cheese_home.py` takes **`nocat`**: the room rendered with nobody in it. The Unity room
+   hangs that plate behind the 3D cat, and a plate with the painted cat still in it would put two
+   cats in the same room. `output/plates_nocat/sofa.png` → `Saju/Assets/Art/2.environment/cheeseroom/`.
+3. Unity side: `CheeseImport` (importer + materials + prefab), `CheeseRoomBuilder` (the plate's own
+   camera — 2.668 m out, 0.66 m up, 14.7° down, 52° lens, cat at 0.95), `CheesePerformer` (the mouth
+   scaled by the line's envelope, head to the player, chest lean, breath) and the `CHEESE_*` bridge.

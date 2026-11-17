@@ -37,12 +37,20 @@ from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cheese_cat  # noqa: E402
+import artist_cat  # noqa: E402
 
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 OUT = argv[0] if argv else "/tmp/cheese_home"
 FAST = "fast" in argv
 ONLY = next((a.split("=", 1)[1] for a in argv if a.startswith("only=")), None)
 NO_RENDER = "norender" in argv
+# `cat=artist` renders the artist's delivered model (source/cat_artist_1611.blend) instead of the
+# procedural Cheese. Same call, fewer powers: no poses and no expressions — see artist_cat.py.
+CAT = artist_cat if "cat=artist" in argv else cheese_cat
+# `nocat` renders the room with NOBODY in it — the backdrop the Unity room needs behind the 3D
+# Cheese (export_cheese_unity.py). A plate with the painted cat still in it would put two cats in
+# the same room, and the live one has to be the one that moves.
+NO_CAT = "nocat" in argv
 os.makedirs(OUT, exist_ok=True)
 
 RES = (540, 960) if FAST else (1170, 2080)
@@ -574,7 +582,7 @@ def clear_cat():
 
 def place_cat(pose, expr, at, face_to, scale=0.95):
     clear_cat()
-    root = cheese_cat.build_cat(CAT_COLL, pose, expr)
+    root = CAT.build_cat(CAT_COLL, pose, expr)
     root.location = at
     root.scale = (scale, scale, scale)
     d = Vector(face_to) - Vector(at)
@@ -599,21 +607,35 @@ SHOTS = {
 }
 
 
+def mesh_parts(root):
+    """Every mesh under `root`. The procedural cat parents them straight to it; the artist's hang
+    off the armature in between."""
+    out, stack = [], list(root.children)
+    while stack:
+        o = stack.pop()
+        stack += list(o.children)
+        if o.type == 'MESH':
+            out.append(o)
+    return out
+
+
 def head_rect(root, pad=0.075):
     """The cat's head (incl. ears/whiskers) as a rect in plate fractions (x0,y0,x1,y1; y from top)."""
     pts = []
-    for o in root.children:
+    for o in mesh_parts(root):
         if o.name.startswith(("Cheese_Body", "Cheese_Tail")):
             continue
         for v in o.data.vertices:
             pts.append(o.matrix_world @ v.co)
     head = root.matrix_world @ Vector(root["head_local"])
-    # body verts near the head too (cheeks/muzzle are part of the body mesh)
-    body = next(o for o in root.children if o.name.startswith("Cheese_Body"))
-    for v in body.data.vertices:
-        w = body.matrix_world @ v.co
-        if (w - head).length < 0.17 * root.scale.x:
-            pts.append(w)
+    # body verts near the head too (cheeks/muzzle are part of the body mesh). A cat built from a
+    # delivered model has no Cheese_Body: there every vertex near the head counts.
+    body = next((o for o in mesh_parts(root) if o.name.startswith("Cheese_Body")), None)
+    for o in ([body] if body else mesh_parts(root)):
+        for v in o.data.vertices:
+            w = o.matrix_world @ v.co
+            if (w - head).length < 0.17 * root.scale.x:
+                pts.append(w)
     uv = [world_to_camera_view(sc, CAM, p) for p in pts]
     xs = [u.x for u in uv]
     ys = [1 - u.y for u in uv]
@@ -655,12 +677,13 @@ def main():
         door = build_door(door_deg)  # +Z rotation takes the leaf (-X from the hinge) to -Y: out into the hallway
         aim(cam, target, vfov)
         face_to = Vector(cam)
-        root = place_cat(pose, 'blink' if pose == 'loaf' else 'idle', Vector(spot), face_to)
+        root = None if NO_CAT else place_cat(pose, 'blink' if pose == 'loaf' else 'idle', Vector(spot), face_to)
         bpy.context.view_layer.update()
         entry = {"file": f"{name}.png"}
         if NO_RENDER:
             continue
         render_to(os.path.join(OUT, f"{name}.png"))
+        variants = [] if root is None else [v for v in variants if v in getattr(CAT, "EXPRESSIONS", variants)]
         if variants:
             rect = head_rect(root)
             entry["face"] = rect
@@ -676,7 +699,7 @@ def main():
     with open(os.path.join(OUT, "manifest.json" if not ONLY else f"manifest_{ONLY}.json"), "w") as fh:
         json.dump({"resolution": RES, "plates": manifest}, fh, indent=2)
     # keep the editable set (with the sofa-framing cat) next to the renders
-    if not ONLY:
+    if not ONLY and not NO_CAT:
         place_cat('sit', 'idle', SOFA_SPOT, Vector(SHOTS["sofa"][0]))
         aim(*SHOTS["sofa"][:3])
         bpy.ops.wm.save_as_mainfile(filepath=os.path.join(OUT, "cheese_home.blend"), compress=True)

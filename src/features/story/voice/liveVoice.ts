@@ -39,14 +39,19 @@ let playing: { sound: any; item: Item; startedAt: number } | null = null;
 let generation = 0;
 let draining = false;
 let onEmpty: (() => void) | null = null;
-let onLine: ((text: string) => void) | null = null;
+let onLine: ((text: string, clip?: LiveClip | null) => void) | null = null;
 
 export function available(): boolean {
   return !!SoundModule;
 }
 
-/** `onSpeak` fires as each sentence STARTS being spoken — what the bubble shows. */
-export function configure(handlers: { onEmpty?: () => void; onSpeak?: (text: string) => void }): void {
+/** `onSpeak` fires as each sentence STARTS being spoken — what the bubble shows, and (with the
+ *  clip) what the 3D cat's mouth runs on: Unity never hears the audio, so it is sent the clip's
+ *  envelope at the moment playback starts. The clip is undefined when there was nothing to hear. */
+export function configure(handlers: {
+  onEmpty?: () => void;
+  onSpeak?: (text: string, clip?: LiveClip | null) => void;
+}): void {
   onEmpty = handlers.onEmpty ?? null;
   onLine = handlers.onSpeak ?? null;
 }
@@ -103,7 +108,7 @@ async function drain(): Promise<void> {
       const item = queue.shift()!;
       const ok = await playOne(item, gen);
       if (gen !== generation) return; // interrupted: the rest of the queue is gone with it
-      if (!ok) onLine?.(item.text); // nothing to hear — show the line anyway
+      if (!ok) onLine?.(item.text); // nothing to hear — show the line anyway, with no envelope
     }
   } finally {
     draining = false;
@@ -132,7 +137,7 @@ async function playOne(item: Item, gen: number): Promise<boolean> {
     return false;
   }
   playing = { sound, item, startedAt: Date.now() };
-  onLine?.(item.text);
+  onLine?.(item.text, item.clip);
   const finished = await new Promise<boolean>(resolve => {
     sound.play((ok: boolean) => {
       if (!ok) devlog('[cat] live voice playback failed');
