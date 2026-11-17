@@ -86,3 +86,39 @@ Unity 반영 시 기존 `LunaImporter.BuildAll`은 열차 NPC와 상담실도 �
 빌드 로그: `/tmp/luna-unity-integration.log`, `/tmp/luna-unity-ios-export.log`, `/tmp/luna-unity-framework-build.log`, `/tmp/luna-prayers-ios-build.log`. 검증 보고서와 프레임워크 해시는 `output/integration/`에 보관.
 
 이번 설치 대상은 iOS 시뮬레이터다. Unity 원본 수정은 두 플랫폼에 공통이지만, Android/iOS 실기기용 산출물의 재빌드나 스토어 배포는 수행하지 않았다. 실행 로그에서 기존 로컬 서버의 원격 음성 번들 URL이 404를 반환하는 별도 문제를 확인했다. 루나 모델·텍스처는 앱에 내장되어 정상 표시되며, 서버 음성 배포는 변경하지 않았다.
+
+## 2026-11-16 — the artist's Luna replaces this one
+
+A new Luna arrived (`Luna.rar`, 16-11): 7 meshes, ~26.6 k vertices, 1.75 m, six 4K textures
+(Body / Dress / Face / Hair / a1 / a2) — and **no armature, no vertex groups, no shape keys**. It is
+a static model, so it cannot replace a rigged Luna by itself.
+
+`scripts/fit_artist_luna.py` skins it onto THIS Luna's 176-bone skeleton:
+
+- the delivery is staged at `source/artist_1611/` and appended **with its empties** — its skin is
+  parented to an empty that carries the scale and an offset, and a mesh appended without it lands a
+  metre away (the first run scored 975 mm mean distance; with the empties, 92 mm).
+- scaled to the old height (×0.0103) and floored; the facing is decided by **the back of the head**,
+  not by mean distance: both Lunas wear a wide dress, so the distance score is nearly equal either
+  way and chose 180° wrong once. The old Luna's back hair sits at +y, so she faces −y, and so does
+  the delivery → yaw 0°.
+- weights come from a joined copy of all 32 old meshes by `DATA_TRANSFER / POLYINTERP_NEAREST`;
+  whatever that leaves empty (hair tips, a hem past the old dress — 822 vertices) copies the nearest
+  **weighted** old vertex. The old set has props with no groups at all (the lantern), so the fallback
+  tree holds only weighted vertices. Result: **0 unweighted vertices in all 7 meshes**.
+- the six textures are repointed at `source/artist_1611/` and packed, or the whole model renders
+  magenta. `image.has_data` lies until an image is used — size is the honest check.
+
+Output: `output/artist/luna_artist_rigged.blend` and `output/artist/Luna_Artist.fbx` (exported with
+the meshes, `FBX_SCALE_ALL`, no leaf bones).
+
+Verified by POSING her, not at rest: arms, elbows, head, spine, hips and knees rotated; the bounds
+stay sane (z −0.03..1.76, x −0.55..0.77) and the dress, sleeves and hair follow the bones
+(`previews/` not updated; the check renders are in the session scratchpad). A skin that measures
+perfectly at rest proves nothing.
+
+NOT done, and it needs a decision: nothing in THIS workspace consumes Luna. The 2026-10-19 entry
+above installed her into `/Users/namaste/git/saju_fullstack/saju_world_unity_hall`, a different
+checkout that does not exist on this machine; this repo's `Saju/` has no `LunaImporter.cs`, no
+`f_char_luna` and no `ConsultationSolo04.unity`. So the mobile pipeline (`optimize_luna.py` →
+`verify_mobile.py` → `install_unity.py`) was not re-run, and no Unity prefab was rebound.
