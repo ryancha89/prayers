@@ -110,3 +110,30 @@ turn its head, or keep its mouth in time with a line the server wrote a second a
 3. Unity side: `CheeseImport` (importer + materials + prefab), `CheeseRoomBuilder` (the plate's own
    camera — 2.668 m out, 0.66 m up, 14.7° down, 52° lens, cat at 0.95), `CheesePerformer` (the mouth
    scaled by the line's envelope, head to the player, chest lean, breath) and the `CHEESE_*` bridge.
+
+## 2026-11-17 (chiều) — the torn sleeves: automatic weights put his paws on the Head bone
+
+The Unity room and every `sit` plate showed the same thing: the white cuff flattened into a shard,
+the paw drifting away from the sleeve, the whiskers and the hat brim left behind. The model is
+innocent — at REST the sleeves are whole (rendered both ways to compare), so it is the binding.
+
+`ARMATURE_AUTO`'s heat map cannot reach into a closed sleeve or under a paw; `rig_artist_cat.py`
+filled those 1241 pockets by copying the NEAREST WEIGHTED VERTEX, and inside a sleeve the nearest
+vertex is the ruff hanging over the shoulder. Measured on the old binding:
+
+  · body mesh, z 20–30 cm (the cuffs and the paws): 1685 vertices driven by **Head**, weight 1.0,
+    two dozen centimetres below the neck. The `sit` pose turns Head by only 0.04 rad, but the
+    neighbouring cloth is on Chest/Hips — the cuff is pulled apart between them.
+  · the hat's brim (mesh `.002`, z 36–50): driven by **Chest**. It would stay behind the moment the
+    head turns, which Unity's CheesePerformer does on every line.
+  · the beads and the whiskers: driven by **Thigh_L/R**, which the sit swings 83°.
+
+`_sanitise()` now overrules proximity with anatomy, per mesh: a mesh whose vertices are ALL above
+z 36 is head furniture (hat, whiskers, face parts) and is pinned to `Head`; below the neck
+(z < 40) no vertex may be driven by Head/Hat, above the hips (z > 20) none by Thigh/Shin — those
+weights move to the chain bone for that height (Chest ≥ 30, Spine ≥ 22, else Hips). The height cuts
+leave hard seams, so a `vertex_group_smooth` (factor 0.5, ×4) and a normalise finish the pass.
+
+After: no Head weight below z 40 on the body, the hat 100 % Head, no leg weight on the beads. The
+sleeves come through the sit whole. Re-exported to Unity (`export_cheese_unity.py`) and the story
+plates re-rendered, since they carried the same tear since 16-11.

@@ -99,3 +99,6 @@ __pycache__/
 *.pyc
 3d-modeling/**/*.log
 3d-modeling/**/references/*.zip
+# The artist plate scene packs the full delivered cat and exceeds the remote's
+# single-file limit; scripts + rigged source reproduce it, while rendered plates stay tracked.
+3d-modeling/cheese/output/plates_artist/cheese_home.blend

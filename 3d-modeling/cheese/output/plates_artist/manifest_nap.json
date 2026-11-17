@@ -1,0 +1,11 @@
+{
+  "resolution": [
+    1170,
+    2080
+  ],
+  "plates": {
+    "nap": {
+      "file": "nap.png"
+    }
+  }
+}

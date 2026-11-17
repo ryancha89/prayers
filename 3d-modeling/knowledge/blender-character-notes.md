@@ -78,3 +78,23 @@ smoothstep으로 섞어야 한다.
 같은 카메라·같은 시드로 얼굴 영역만 렌더 보더(use_crop_to_border)로 다시 그리면 전체 프레임을 다시 렌더하지 않고
 표정 크롭을 얻는다. Blender는 보더를 정수 픽셀로 자르고(y는 아래에서부터) 디노이즈도 그 영역만 하므로, 앱에 놓을
 위치는 원본 플레이트와 픽셀 비교로 검증한다(export_story_assets.py). idle 크롭도 항상 덮어 두면 경계가 표정마다 같다.
+
+## Automatic weights on delivered clothed models (2026-11-17, Cheese)
+
+A delivered model with sleeves, a hat and layered robes cannot be bound with
+`parent_set(type='ARMATURE_AUTO')` and left alone. The heat map needs a surface it can see from the
+bone; inside a sleeve, under a paw, between robe layers it sees nothing, and those vertices come
+back with no weight at all. Filling them from the nearest weighted vertex — the obvious fix — is
+what actually breaks the model: inside a sleeve the nearest vertex is the collar hanging over the
+shoulder, so a whole paw ends up driven by `Head`, 25 cm below the neck. Nothing shows at rest. The
+first pose tears the cuff off the sleeve.
+
+Check it numerically before rendering: histogram the dominant bone per 5 cm height band per mesh. A
+bone appearing far outside its own segment (Head below the collar, Thigh above the hips, Chest on a
+hat brim) is the bug, and it is invisible in a rest render.
+
+The fix that held: overrule proximity with anatomy. A mesh whose vertices are all above the collar
+is head furniture — pin it to the head bone. Below the neck, no Head/Hat weight; above the hips, no
+leg weight; move those to the chain bone for that height. Then `vertex_group_smooth` to blend the
+hard height cuts and normalise. For a vertical chain rig this is cheaper and far more stable than
+hand-painting a delivery you did not model.

@@ -1,0 +1,54 @@
+{
+  "resolution": [
+    1170,
+    2080
+  ],
+  "plates": {
+    "door": {
+      "file": "door.png"
+    },
+    "room": {
+      "file": "room.png",
+      "face": [
+        0.4394732654094696,
+        0.26252433061599734,
+        0.6870125293731689,
+        0.4725393414497375
+      ],
+      "variants": {
+        "idle": "room__idle.png",
+        "talk": "room__talk.png"
+      }
+    },
+    "sofa": {
+      "file": "sofa.png",
+      "face": [
+        0.27107652425765993,
+        0.15594860315322875,
+        0.6892255306243896,
+        0.5004273414611816
+      ],
+      "variants": {
+        "idle": "sofa__idle.png",
+        "talk": "sofa__talk.png",
+        "smug": "sofa__smug.png"
+      }
+    },
+    "doorstep": {
+      "file": "doorstep.png",
+      "face": [
+        0.22681265473365783,
+        0.2314204216003418,
+        0.7116029620170593,
+        0.6062359571456909
+      ],
+      "variants": {
+        "idle": "doorstep__idle.png",
+        "talk": "doorstep__talk.png"
+      }
+    },
+    "nap": {
+      "file": "nap.png"
+    }
+  }
+}

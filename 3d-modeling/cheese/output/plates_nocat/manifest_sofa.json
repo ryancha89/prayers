@@ -1,0 +1,11 @@
+{
+  "resolution": [
+    1170,
+    2080
+  ],
+  "plates": {
+    "sofa": {
+      "file": "sofa.png"
+    }
+  }
+}

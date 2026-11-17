@@ -16,9 +16,9 @@ export const PLATE_SIZE = { w: 1170, h: 2080 };
 
 export const PLATES: Record<PlateId, PlateArt> = {
   door: { image: require('../assets/cheese/door.jpg') },
-  room: { image: require('../assets/cheese/room.jpg'), face: { rect: [0.47179, 0.29375, 0.65385, 0.43269], variants: { idle: require('../assets/cheese/room_idle.jpg'), blink: require('../assets/cheese/room_blink.jpg'), talk: require('../assets/cheese/room_talk.jpg') } } },
-  sofa: { image: require('../assets/cheese/sofa.jpg'), face: { rect: [0.33419, 0.21731, 0.62479, 0.41923], variants: { idle: require('../assets/cheese/sofa_idle.jpg'), blink: require('../assets/cheese/sofa_blink.jpg'), talk: require('../assets/cheese/sofa_talk.jpg'), smug: require('../assets/cheese/sofa_smug.jpg') } } },
-  doorstep: { image: require('../assets/cheese/doorstep.jpg'), face: { rect: [0.29744, 0.31442, 0.63846, 0.55240], variants: { idle: require('../assets/cheese/doorstep_idle.jpg'), blink: require('../assets/cheese/doorstep_blink.jpg'), talk: require('../assets/cheese/doorstep_talk.jpg') } } },
+  room: { image: require('../assets/cheese/room.jpg'), face: { rect: [0.43932, 0.26298, 0.68632, 0.47260], variants: { idle: require('../assets/cheese/room_idle.jpg'), talk: require('../assets/cheese/room_talk.jpg') } } },
+  sofa: { image: require('../assets/cheese/sofa.jpg'), face: { rect: [0.27094, 0.15625, 0.68889, 0.50048], variants: { idle: require('../assets/cheese/sofa_idle.jpg'), talk: require('../assets/cheese/sofa_talk.jpg'), smug: require('../assets/cheese/sofa_smug.jpg') } } },
+  doorstep: { image: require('../assets/cheese/doorstep.jpg'), face: { rect: [0.22650, 0.23173, 0.71111, 0.60625], variants: { idle: require('../assets/cheese/doorstep_idle.jpg'), talk: require('../assets/cheese/doorstep_talk.jpg') } } },
   nap: { image: require('../assets/cheese/nap.jpg') },
 };
 
