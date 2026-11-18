@@ -38,6 +38,8 @@ let playing: { sound: any; item: Item; startedAt: number } | null = null;
 /** Bumped by every stop(): anything in flight from before is dropped on arrival. */
 let generation = 0;
 let draining = false;
+/** Resolves whatever playOne is awaiting (a load or a playback) when stop() cuts it short. */
+let cancelCurrent: (() => void) | null = null;
 let onEmpty: (() => void) | null = null;
 let onLine: ((text: string, clip?: LiveClip | null) => void) | null = null;
 
@@ -67,6 +69,12 @@ export function stop(): void {
   queue = [];
   const was = playing;
   playing = null;
+  // ⚠️ react-native-sound does NOT call the `play` completion callback when a sound is stopped or
+  // released, so whoever is awaiting it would wait for ever — and `drain` would stay `draining`,
+  // which makes every later sentence queue behind a turn that already ended. One barge-in used to
+  // silence the cat permanently: he reached "speaking" and nothing was ever heard or shown again.
+  const waiting = cancelCurrent;
+  cancelCurrent = null;
   if (was) {
     try {
       was.sound.stop?.();
@@ -75,6 +83,7 @@ export function stop(): void {
       // already gone
     }
   }
+  waiting?.();
 }
 
 export function speaking(): boolean {
@@ -116,6 +125,16 @@ async function drain(): Promise<void> {
   }
 }
 
+/** A resolver that can be called twice — by the player and by stop() — and only counts once. */
+function once<T>(resolve: (v: T) => void): (v: T) => void {
+  let done = false;
+  return v => {
+    if (done) return;
+    done = true;
+    resolve(v);
+  };
+}
+
 async function playOne(item: Item, gen: number): Promise<boolean> {
   if (!SoundModule) return false;
   let url = item.clip?.url;
@@ -130,8 +149,11 @@ async function playOne(item: Item, gen: number): Promise<boolean> {
   if (!url) return false;
 
   const sound: any = await new Promise(resolve => {
-    const s = new SoundModule(url, '', (err: unknown) => resolve(err ? null : s));
+    const settle = once(resolve);
+    cancelCurrent = () => settle(null);
+    const s = new SoundModule(url, '', (err: unknown) => settle(err ? null : s));
   });
+  cancelCurrent = null;
   if (!sound || gen !== generation) {
     sound?.release?.();
     return false;
@@ -139,11 +161,14 @@ async function playOne(item: Item, gen: number): Promise<boolean> {
   playing = { sound, item, startedAt: Date.now() };
   onLine?.(item.text, item.clip);
   const finished = await new Promise<boolean>(resolve => {
+    const settle = once(resolve);
+    cancelCurrent = () => settle(false);
     sound.play((ok: boolean) => {
       if (!ok) devlog('[cat] live voice playback failed');
-      resolve(ok);
+      settle(ok);
     });
   });
+  cancelCurrent = null;
   if (playing?.sound === sound) {
     sound.release?.();
     playing = null;
