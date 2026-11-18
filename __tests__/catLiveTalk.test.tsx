@@ -105,6 +105,35 @@ describe('the stream, read as it arrives', () => {
   });
 });
 
+// Recorded off the dev server (POST prayers/cat_chat/live, 18-11-2026). Where no Gemini key
+// streams, the turn falls back to the blocking call and the WHOLE event stream lands in one chunk,
+// which is the case readyState 3 never gets to show in pieces.
+const RECORDED_TURN = [
+  'data: {"kind":"action","text":"Cheese nheo mắt nhìn vệt nắng bên cửa sổ."}',
+  '',
+  'data: {"kind":"say","index":0,"text":"Ta đã ngủ hai giấc, tuần tra bậu cửa.","clip":{"url":"http://127.0.0.1:4010/api/v1/prayers/tts/clips/7101de9c","duration":4.903625,"envelope":{"fps":25,"levels":[0,31,88,42]}}}',
+  '',
+  'data: {"intent":"none","name":null,"mood":"smug","suggestions":["Ngoài cửa có gì?","Bận rộn quá nhỉ","Kể ta nghe tiếp đi"],"kind":"meta"}',
+  '',
+  'data: {"kind":"done"}',
+  '',
+  '',
+].join('\n');
+
+describe('a whole turn in one chunk (the no-stream fallback)', () => {
+  it('reads every event out of it, in order', () => {
+    const seen: LiveEvent[] = [];
+    drain(RECORDED_TURN, 0, e => seen.push(e));
+    expect(seen.map(e => e.kind)).toEqual(['action', 'say', 'meta', 'done']);
+    const say = seen[1] as Extract<LiveEvent, { kind: 'say' }>;
+    expect(say.clip?.duration).toBeCloseTo(4.903625);
+    expect(say.clip?.envelope?.levels).toHaveLength(4);
+    const meta = seen[2] as Extract<LiveEvent, { kind: 'meta' }>;
+    expect(meta).toMatchObject({ intent: 'none', name: null, mood: 'smug' });
+    expect(meta.suggestions).toHaveLength(3);
+  });
+});
+
 describe('CatChatScreen — the talk takes no taps', () => {
   let tree: ReactTestRenderer.ReactTestRenderer;
   const texts = () => tree.root.findAllByType(RNText).map(n => ([] as any[]).concat(n.props.children).join(''));
