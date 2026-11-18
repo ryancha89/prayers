@@ -107,6 +107,27 @@ def main():
         m.name = f"Cheese_Mesh{i}"
         m.data.name = m.name
 
+    # THE MOUTH IS PARENTED TO THE BONE, NOT SKINNED TO THE ARMATURE.
+    #
+    # It went out as one more skinned mesh, and Unity imports a skinned mesh as a
+    # SkinnedMeshRenderer — which is drawn from its BONES and ignores its own transform entirely.
+    # So CheesePerformer scaled a transform nothing read: the modelled open mouth stayed a black
+    # ball on his muzzle through every state, in the saved scene and in the app (seen on the
+    # simulator, 18-11). Bone-parenting makes it a plain MeshRenderer hanging off `Head` in Unity,
+    # where scale 0 really is a shut mouth and the lip sync works as this file's header says.
+    mouth = next((m for m in meshes if m.name == 'Cheese_Mouth'), None)
+    if mouth is not None:
+        for x in list(mouth.modifiers):
+            if x.type == 'ARMATURE':
+                mouth.modifiers.remove(x)
+        keep = mouth.matrix_world.copy()
+        mouth.parent = arm
+        mouth.parent_type = 'BONE'
+        mouth.parent_bone = 'Head'
+        bpy.context.view_layer.update()
+        mouth.matrix_world = keep          # bone parenting hangs it off the bone's TAIL; put it back
+        bpy.context.view_layer.update()
+
     # Stand him on zero: the lowest vertex the FBX will carry, not the posed one measured earlier.
     # ONLY the armature moves — the meshes are its children, and moving both shifted him twice.
     floor = min((m.matrix_world @ v.co).z for m in meshes for v in m.data.vertices)
