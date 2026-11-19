@@ -43,9 +43,15 @@ export interface LiveTalkOptions {
   getHistory: () => { role: string; text: string }[];
   /** The player's line, as it was understood. */
   onSaid: (text: string) => void;
-  /** One of his sentences, as it starts being spoken. `clip` is the audio being played, whose
+  /** One of his sentences, as it starts being SPOKEN. `clip` is the audio being played, whose
    *  `envelope` is the only thing a 3D cat can lip-sync to — the audio itself never leaves RN. */
   onCatLine: (text: string, clip?: LiveClip | null) => void;
+  /** One of his sentences, as it is WRITTEN — before its audio exists, so about a second earlier
+   *  than `onCatLine` for the same words. The server sends the two separately (catLiveApi), and
+   *  this is what makes an answer appear at the moment the model has one instead of at the moment
+   *  it can be heard. It fires at most once per sentence, and `onCatLine` follows for the same
+   *  `index` when the voice starts: a screen that shows the words here must not show them twice. */
+  onEarlyLine?: (index: number, text: string) => void;
   /** His stage direction for this turn (at most one), before the first line. */
   onAction?: (text: string) => void;
   /** The end of a turn: what it meant, how he took it, what the player might say next. */
@@ -133,6 +139,9 @@ export function useLiveTalk(opts: LiveTalkOptions) {
     );
     turn.current.done.then(err => {
       turn.current = null;
+      // The stream is shut: no further clip is coming for a sentence still waiting on one, so it
+      // stops waiting and makes its own voice instead of holding the talk open.
+      liveVoice.noMoreClips();
       if (!active.current) return;
       if (err) {
         liveVoice.stop();
@@ -162,7 +171,17 @@ export function useLiveTalk(opts: LiveTalkOptions) {
         setPhase('speaking');
         // The mic stays open through his answer only in duplex; otherwise he would hear himself.
         if (!o.current.duplex) stopListening();
-        liveVoice.push(e.text, o.current.lang, e.clip ?? null);
+        if (e.clipPending) {
+          // The words are here and the voice is still being made: show them now, hold the queue
+          // slot, and play the moment the clip lands (liveVoice).
+          o.current.onEarlyLine?.(e.index, e.text);
+          liveVoice.pushAwaitingClip(e.index, e.text, o.current.lang);
+        } else {
+          liveVoice.push(e.text, o.current.lang, e.clip ?? null);
+        }
+        break;
+      case 'clip':
+        liveVoice.clipArrived(e.index, e.clip);
         break;
       case 'meta':
         o.current.onMeta?.({ intent: e.intent, name: e.name, mood: e.mood, suggestions: e.suggestions });

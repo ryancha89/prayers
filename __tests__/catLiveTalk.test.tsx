@@ -47,30 +47,49 @@ jest.mock('../src/features/story/voice/storySpeech', () => ({
 // His voice: a queue the test can drain by hand, so "he has stopped talking" is a decision here.
 let mockSpoken: string[] = [];
 let mockQueued: string[] = [];
-let mockHandlers: { onSpeak?: (t: string) => void; onEmpty?: () => void } = {};
+let mockHandlers: { onSpeak?: (t: string, clip?: any) => void; onEmpty?: () => void } = {};
+let mockPending: { index: number; text: string }[] = [];
 jest.mock('../src/features/story/voice/liveVoice', () => ({
   configure: (h: any) => { mockHandlers = h; },
   push: (text: string) => { mockQueued.push(text); mockHandlers.onSpeak?.(text); mockSpoken.push(text); },
-  stop: () => { mockQueued = []; },
+  // A sentence whose audio is still being made: it waits here, exactly as the real queue does.
+  pushAwaitingClip: (index: number, text: string) => { mockPending.push({ index, text }); },
+  clipArrived: (index: number, clip: any) => {
+    const i = mockPending.findIndex(p => p.index === index);
+    if (i < 0) return;
+    const [item] = mockPending.splice(i, 1);
+    mockQueued.push(item.text);
+    mockHandlers.onSpeak?.(item.text, clip);
+    mockSpoken.push(item.text);
+  },
+  noMoreClips: () => { mockPending = []; },
+  stop: () => { mockQueued = []; mockPending = []; },
   speaking: () => mockQueued.length > 0,
-  idle: () => mockQueued.length === 0,
+  idle: () => mockQueued.length === 0 && mockPending.length === 0,
   level: () => (mockQueued.length ? 0.5 : 0),
   current: () => mockQueued[0] ?? null,
   available: () => true,
 }));
 const finishSpeaking = async () => { await act(async () => { mockQueued = []; mockHandlers.onEmpty?.(); }); };
 
-const mockTurns: { events: LiveEvent[] }[] = [];
+const mockTurns: { events: LiveEvent[]; hold?: boolean }[] = [];
 let mockSent: string[] = [];
+/** The open stream: `hold: true` keeps it open so a test can send a later event (a clip) and end
+ *  the turn itself, which is the order the server guarantees — every clip, then `done`. */
+let mockEvent: (e: LiveEvent) => void = () => {};
+let mockEndTurn: () => void = () => {};
 jest.mock('../src/features/story/api/catLiveApi', () => {
   const actual = jest.requireActual('../src/features/story/api/catLiveApi');
   return {
     ...actual,
     liveTurn: (req: any, onEvent: (e: LiveEvent) => void) => {
       mockSent.push(req.message);
+      mockEvent = onEvent;
       const next = mockTurns.shift();
       (next?.events ?? []).forEach(onEvent);
-      return { done: Promise.resolve(null), cancel: jest.fn() };
+      if (!next?.hold) return { done: Promise.resolve(null), cancel: jest.fn() };
+      const done = new Promise<null>(resolve => { mockEndTurn = () => resolve(null); });
+      return { done, cancel: jest.fn() };
     },
     talkSummary: jest.fn(async () => null),
   };
@@ -85,7 +104,7 @@ describe('the stream, read as it arrives', () => {
     const seen: LiveEvent[] = [];
     const first = 'data: {"kind":"say","index":0,"text":"왔나."}\n\ndata: {"kind":"say","inde';
     const at = drain(first, 0, e => seen.push(e));
-    expect(seen).toEqual([{ kind: 'say', index: 0, text: '왔나.', clip: null }]);
+    expect(seen).toEqual([{ kind: 'say', index: 0, text: '왔나.', clip: null, clipPending: false }]);
 
     const whole = `${first}x":1,"text":"앉아라."}\n\n`;
     drain(whole, at, e => seen.push(e));
@@ -95,7 +114,7 @@ describe('the stream, read as it arrives', () => {
   it('keeps a sentence\'s voice clip and drops an event it cannot read', () => {
     const e = parseEvent('{"kind":"say","index":0,"text":"왔나.","clip":{"url":"https://x/a.wav","duration":1.2,"envelope":{"fps":25,"levels":[0,50]}}}');
     expect(e).toEqual({
-      kind: 'say', index: 0, text: '왔나.',
+      kind: 'say', index: 0, text: '왔나.', clipPending: false,
       clip: { url: 'https://x/a.wav', duration: 1.2, envelope: { fps: 25, levels: [0, 50] } },
     });
     expect(parseEvent('not json')).toBeNull();
@@ -119,6 +138,31 @@ const RECORDED_TURN = [
   '',
   '',
 ].join('\n');
+
+describe('words and audio as two events', () => {
+  it('reads a promise of audio on the sentence, and the audio under the same index', () => {
+    const say = parseEvent('{"kind":"say","index":1,"text":"앉아라.","clip":null,"clip_pending":true}');
+    expect(say).toEqual({ kind: 'say', index: 1, text: '앉아라.', clip: null, clipPending: true });
+
+    const clip = parseEvent('{"kind":"clip","index":1,"clip":{"url":"https://x/b.wav","duration":2,"envelope":{"fps":25,"levels":[9]}}}');
+    expect(clip).toEqual({
+      kind: 'clip', index: 1,
+      clip: { url: 'https://x/b.wav', duration: 2, envelope: { fps: 25, levels: [9] } },
+    });
+
+    // The server answers every promise, in failure too: a null clip means "make your own".
+    expect(parseEvent('{"kind":"clip","index":0,"clip":null}')).toEqual({ kind: 'clip', index: 0, clip: null });
+  });
+
+  it('never promises audio when the clip is already there, or when there is none at all', () => {
+    // Inline clip (an older server): nothing to wait for.
+    const inline = parseEvent('{"kind":"say","index":0,"text":"왔나.","clip":{"url":"https://x/a.wav","duration":1}}');
+    expect(inline).toMatchObject({ clipPending: false });
+    // voice: false — text only.
+    expect(parseEvent('{"kind":"say","index":0,"text":"왔나.","clip":null,"clip_pending":false}'))
+      .toMatchObject({ clipPending: false });
+  });
+});
 
 describe('a whole turn in one chunk (the no-stream fallback)', () => {
   it('reads every event out of it, in order', () => {
@@ -153,9 +197,13 @@ describe('CatChatScreen — the talk takes no taps', () => {
     mockQueued = [];
     mockSent = [];
     mockTurns.length = 0;
+    mockPending = [];
     act(() => { tree = ReactTestRenderer.create(<CatChatScreen />); });
   });
   afterEach(() => act(() => tree.unmount()));
+
+  /** The clip event the server sends after a sentence's words. */
+  const mockClip = (index: number, clip: any) => mockEvent({ kind: 'clip', index, clip });
 
   const say = async (line: string) => {
     act(() => mockMic!.onText(line, false));
@@ -185,6 +233,29 @@ describe('CatChatScreen — the talk takes no taps', () => {
     await finishSpeaking();
     expect(mockMic).not.toBeNull();
     expect(texts().join(' | ')).toContain('What is it?');
+  });
+
+  it('shows his words while the voice is still being made, and speaks them when it lands', async () => {
+    // What the server now streams: the sentence, then its clip about a second later.
+    mockTurns.push({ hold: true, events: [
+      { kind: 'say', index: 0, text: 'You came back.', clip: null, clipPending: true },
+      { kind: 'meta', intent: 'none', name: null, mood: 'idle', suggestions: [] },
+    ] });
+
+    press('Start talking');
+    await say('I am home');
+
+    // On screen already — this is the second of latency the split buys — and not yet spoken.
+    expect(texts().join(' | ')).toContain('You came back.');
+    expect(mockSpoken).toEqual([]);
+    // And the talk is NOT idle: the mic must not open into the gap.
+    expect(mockPending).toHaveLength(1);
+
+    await act(async () => { mockClip(0, { url: 'https://x/a.wav', duration: 1, envelope: { fps: 25, levels: [50] } }); });
+    await act(async () => { mockEndTurn(); });
+    expect(mockSpoken).toEqual(['You came back.']);
+    // Said once, logged once: the early line and the spoken line are the same sentence.
+    expect(texts().filter(t => t === 'You came back.')).toHaveLength(1);
   });
 
   it('cuts him off when the player taps him', async () => {

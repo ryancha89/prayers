@@ -319,6 +319,18 @@ export const StoryScreen: React.FC = () => {
   const pendingAction = useRef<string | null>(null);
   const pendingJump = useRef<string | null>(null);
   const lastSaid = useRef('');
+  /** Sentences already shown (and already counted into `liveLines`) by `onEarlyLine`, in order. */
+  const earlyTexts = useRef<string[]>([]);
+
+  /** One of his sentences onto the screen, and into the turn being assembled. */
+  const showCatLine = (text: string) => {
+    liveLines.current.push({ kind: 'say', text });
+    const action = pendingAction.current ?? undefined;
+    pendingAction.current = null;
+    // Shown, not typed out: he is already saying it, and a typewriter would lag his voice.
+    setLastCat({ role: 'cat', text, action });
+    setTyped(text.length);
+  };
 
   const talk = useLiveTalk({
     lang,
@@ -330,6 +342,7 @@ export const StoryScreen: React.FC = () => {
       setError(null);
       lastSaid.current = text;
       liveLines.current = [];
+      earlyTexts.current = [];
       pendingAction.current = null;
       setLastMine(text);
       setLastCat(null);
@@ -341,13 +354,24 @@ export const StoryScreen: React.FC = () => {
       liveLines.current.push({ kind: 'action', text });
       pendingAction.current = text;
     },
+    // A sentence is counted into the turn WHEN IT IS WRITTEN, not when it is heard. The voice now
+    // lags the words by the length of a synthesis (catLiveApi), and `onMeta` — which arrives right
+    // behind the last sentence — drops a turn whose lines it cannot see: the chapter would stop
+    // branching and stop saving, with the cat still talking.
+    onEarlyLine: (_index, text) => {
+      earlyTexts.current.push(text);
+      showCatLine(text);
+    },
     onCatLine: text => {
-      liveLines.current.push({ kind: 'say', text });
-      const action = pendingAction.current ?? undefined;
-      pendingAction.current = null;
-      // Shown, not typed out: he is already saying it, and a typewriter would lag his voice.
-      setLastCat({ role: 'cat', text, action });
-      setTyped(text.length);
+      // Already counted and shown when it arrived: this is only the voice catching up, and the
+      // bubble is set again so what is on screen is what is being spoken.
+      if (earlyTexts.current[0] === text) {
+        earlyTexts.current.shift();
+        setLastCat({ role: 'cat', text, action: undefined });
+        setTyped(text.length);
+        return;
+      }
+      showCatLine(text);
     },
     onMeta: meta => {
       const result: TurnResult = {

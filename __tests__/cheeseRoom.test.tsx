@@ -68,15 +68,27 @@ jest.mock('../src/features/story/voice/storySpeech', () => ({
 // His voice: the queue hands the clip to onSpeak, exactly as the real one does when playback starts.
 let mockQueued: { text: string; clip?: any }[] = [];
 let mockHandlers: { onSpeak?: (t: string, clip?: any) => void; onEmpty?: () => void } = {};
+// The real queue holds a sentence that has no audio yet and speaks it when the clip arrives; the
+// mock does the same, so a test can see the gap between his words and his voice.
+let mockPending: { index: number; text: string }[] = [];
 jest.mock('../src/features/story/voice/liveVoice', () => ({
   configure: (h: any) => { mockHandlers = h; },
   push: (text: string, _lang: string, clip?: any) => {
     mockQueued.push({ text, clip });
     mockHandlers.onSpeak?.(text, clip);
   },
-  stop: () => { mockQueued = []; },
+  pushAwaitingClip: (index: number, text: string) => { mockPending.push({ index, text }); },
+  clipArrived: (index: number, clip: any) => {
+    const i = mockPending.findIndex(p => p.index === index);
+    if (i < 0) return;
+    const [item] = mockPending.splice(i, 1);
+    mockQueued.push({ text: item.text, clip });
+    mockHandlers.onSpeak?.(item.text, clip);
+  },
+  noMoreClips: () => { mockPending = []; },
+  stop: () => { mockQueued = []; mockPending = []; },
   speaking: () => mockQueued.length > 0,
-  idle: () => mockQueued.length === 0,
+  idle: () => mockQueued.length === 0 && mockPending.length === 0,
   level: () => (mockQueued.length ? 0.5 : 0),
   current: () => mockQueued[0]?.text ?? null,
   available: () => true,

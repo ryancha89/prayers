@@ -12,9 +12,18 @@ import { narrationUrl } from '../../journey/api/journeyApi';
  * with no gap, and the whole queue must stop dead the moment the player speaks (barge-in).
  *
  *   push(clip | text)   queue a sentence; it plays as soon as the one before it ends
+ *   pushAwaitingClip()  queue a sentence whose audio is STILL BEING MADE — it keeps its place in
+ *                       the queue and starts the moment clipArrived() hands over its clip
+ *   clipArrived()       the audio of sentence `index` (or null: there will be none)
+ *   noMoreClips()       the turn is over; nothing is coming for whoever is still waiting
  *   stop()              silence, now, and forget the rest — the player interrupted
  *   level()             0..1 loudness of what is playing, for the cat's mouth
- *   idle()              nothing playing and nothing queued: the mic may open again
+ *   idle()              nothing playing, waiting or queued: the mic may open again
+ *
+ * Why a sentence can be queued without its audio: the server sends the WORDS as soon as the model
+ * has written them and the clip ~1.2 s later (catLiveApi), because synthesising in front of the
+ * words made the player wait for both. The queue holds the sentence's place so the order of what
+ * is spoken still follows the order it was written in.
  */
 
 let SoundModule: any = null;
@@ -31,7 +40,14 @@ interface Item {
   clip?: LiveClip | null;
   text: string;
   lang: Lang;
+  /** Set when the sentence was queued before its audio existed; resolves with it, or null. */
+  wait?: Promise<LiveClip | null>;
 }
+
+/** Longest a queued sentence waits for audio that was promised before giving up and making its
+ *  own. The server answers every promise (with a clip or a null) well inside this; a connection
+ *  that dies mid-turn is what this is actually for. */
+const CLIP_WAIT_MS = 20000;
 
 let queue: Item[] = [];
 let playing: { sound: any; item: Item; startedAt: number } | null = null;
@@ -40,6 +56,10 @@ let generation = 0;
 let draining = false;
 /** Resolves whatever playOne is awaiting (a load or a playback) when stop() cuts it short. */
 let cancelCurrent: (() => void) | null = null;
+/** Sentences queued before their audio arrived: index → the resolver of that item's `wait`. */
+const promised = new Map<number, (clip: LiveClip | null) => void>();
+/** A sentence is in hand with its audio still coming: not playing, but not idle either. */
+let waitingForClip = false;
 let onEmpty: (() => void) | null = null;
 let onLine: ((text: string, clip?: LiveClip | null) => void) | null = null;
 
@@ -64,9 +84,44 @@ export function push(text: string, lang: Lang, clip?: LiveClip | null): void {
   void drain();
 }
 
+/** Queues a sentence whose audio is still being synthesised. It keeps its place in the queue and
+ *  plays the moment `clipArrived` hands over its clip — or makes its own, if none comes. */
+export function pushAwaitingClip(index: number, text: string, lang: Lang): void {
+  if (!text.trim()) return;
+  let release!: (clip: LiveClip | null) => void;
+  const wait = new Promise<LiveClip | null>(resolve => { release = resolve; });
+  promised.get(index)?.(null);   // a repeated index supersedes the old promise
+  promised.set(index, release);
+  queue.push({ text, lang, wait });
+  void drain();
+}
+
+/** The audio of sentence `index`. A null clip says there will be none: the sentence then makes its
+ *  own rather than being dropped, which is what a failed synthesis on the server comes through as. */
+export function clipArrived(index: number, clip: LiveClip | null): void {
+  const release = promised.get(index);
+  if (!release) return;
+  promised.delete(index);
+  release(clip);
+}
+
+/** The turn is over (or it failed): release whoever is still waiting for audio that is not coming. */
+export function noMoreClips(): void {
+  releasePromised();
+}
+
+function releasePromised(): void {
+  const waiting = [...promised.values()];
+  promised.clear();
+  for (const release of waiting) release(null);
+}
+
 export function stop(): void {
   generation++;
   queue = [];
+  // Anything waiting on a clip is released, or `drain` would sit in `draining` for ever and every
+  // later sentence would queue behind a turn that is already over.
+  releasePromised();
   const was = playing;
   playing = null;
   // ⚠️ react-native-sound does NOT call the `play` completion callback when a sound is stopped or
@@ -91,7 +146,7 @@ export function speaking(): boolean {
 }
 
 export function idle(): boolean {
-  return !playing && queue.length === 0;
+  return !playing && !waitingForClip && queue.length === 0;
 }
 
 /** What the cat is saying right now (for the bubble), or null. */
@@ -125,6 +180,19 @@ async function drain(): Promise<void> {
   }
 }
 
+/** The promise, or null once `ms` has passed — a clip that never comes must not stop the talk. */
+async function withDeadline(wait: Promise<LiveClip | null>, ms: number): Promise<LiveClip | null> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      wait,
+      new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), ms); }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** A resolver that can be called twice — by the player and by stop() — and only counts once. */
 function once<T>(resolve: (v: T) => void): (v: T) => void {
   let done = false;
@@ -137,6 +205,19 @@ function once<T>(resolve: (v: T) => void): (v: T) => void {
 
 async function playOne(item: Item, gen: number): Promise<boolean> {
   if (!SoundModule) return false;
+  if (item.wait) {
+    // His words are already on screen; this is the wait for his voice. `waitingForClip` is what
+    // keeps `idle()` false through it, so the mic does not open in the gap.
+    waitingForClip = true;
+    try {
+      const clip = await withDeadline(item.wait, CLIP_WAIT_MS);
+      if (clip) item.clip = clip;
+    } finally {
+      waitingForClip = false;
+      item.wait = undefined;
+    }
+    if (gen !== generation) return false;
+  }
   let url = item.clip?.url;
   if (!url) {
     // The server streamed text only (voice: false, or synthesis failed mid-turn): make the clip

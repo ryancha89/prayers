@@ -11,10 +11,16 @@ import type { Mood, StoryIntent, StoryStage } from '../types';
  * written instead of waited for.
  *
  * The server streams one `data:` line per event. The point is the first one: a `say` event arrives
- * with its voice clip already made, so the cat starts speaking while he is still being written. The
- * ordinary turn (`storyApi.storyTurn`) waits for the whole JSON and then for the audio — around a
- * second and a half longer before a word is heard, which is the difference between a conversation
- * and a form submission.
+ * as soon as the model has written that sentence, so the cat starts being read while he is still
+ * being written. The ordinary turn (`storyApi.storyTurn`) waits for the whole JSON and then for the
+ * audio — around a second and a half longer before a word is heard, which is the difference
+ * between a conversation and a form submission.
+ *
+ * WORDS AND AUDIO ARE TWO EVENTS (19-11). The server used to synthesise a sentence before handing
+ * it over, so its text waited on its own voice — 1.1–1.4 s measured, per sentence. Now `say`
+ * carries `clip_pending` and the audio follows as a `clip` event under the same `index`; a `clip`
+ * with a null clip, or `clip_pending: false`, means none is coming. `liveVoice` holds the queue
+ * slot in the meantime, so the sentences are still spoken in order.
  *
  * Why XHR and not fetch: React Native's fetch has no streaming body. XHR hands over `responseText`
  * as it grows (readyState 3), which is exactly what an event stream needs and what every RN SSE
@@ -31,8 +37,11 @@ export interface LiveClip {
 }
 
 export type LiveEvent =
+  /** The words of one sentence. `clipPending`: its audio is being made and arrives as `clip`. */
   | { kind: 'action'; text: string }
-  | { kind: 'say'; index: number; text: string; clip?: LiveClip | null }
+  | { kind: 'say'; index: number; text: string; clip?: LiveClip | null; clipPending?: boolean }
+  /** The audio of sentence `index`, after its words. A null clip means it could not be made. */
+  | { kind: 'clip'; index: number; clip: LiveClip | null }
   | { kind: 'meta'; intent: StoryIntent; name: string | null; mood: Mood; suggestions: string[] }
   | { kind: 'done' }
   | { kind: 'error'; error: string };
@@ -76,7 +85,21 @@ export function parseEvent(line: string): LiveEvent | null {
       const clip: LiveClip | null = c && typeof c.url === 'string'
         ? { url: c.url, duration: Number(c.duration) || 0, envelope: c.envelope ?? null }
         : null;
-      return { kind: 'say', index: Number(raw.index) || 0, text, clip };
+      return {
+        kind: 'say', index: Number(raw.index) || 0, text, clip,
+        // A server that still sends the clip inline (or sends no audio at all) promises nothing.
+        clipPending: clip == null && raw.clip_pending === true,
+      };
+    }
+    case 'clip': {
+      const c = raw.clip;
+      return {
+        kind: 'clip',
+        index: Number(raw.index) || 0,
+        clip: c && typeof c.url === 'string'
+          ? { url: c.url, duration: Number(c.duration) || 0, envelope: c.envelope ?? null }
+          : null,
+      };
     }
     case 'meta':
       return {

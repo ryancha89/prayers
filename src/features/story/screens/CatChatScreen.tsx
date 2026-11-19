@@ -73,6 +73,9 @@ export const CatChatScreen: React.FC = () => {
   const catLabel = storedName || t('story.cat');
 
   const append = useCallback((entry: LogEntry) => setLog(l => [...l, entry]), []);
+  /** Sentences already on screen from `onEarlyLine`, in order, waiting for their voice to start.
+   *  `onCatLine` fires again for the same words when it does, and must not log them twice. */
+  const shownEarly = useRef<string[]>([]);
   /** Held in a ref because `talk`'s callbacks are built once and the room is not. */
   const roomRef = useRef<ReturnType<typeof useCheeseRoom> | null>(null);
 
@@ -90,16 +93,25 @@ export const CatChatScreen: React.FC = () => {
       setMine(text);
       setCatLine(null);
       setAction(null);
+      shownEarly.current = [];
       append({ role: 'me', text });
     },
     onAction: text => {
       setAction(text);
       append({ role: 'action', text });
     },
-    onCatLine: (text, clip) => {
+    // His words, the moment the model has written them — about a second before he can say them.
+    onEarlyLine: (_index, text) => {
+      shownEarly.current.push(text);
       setCatLine(text);
       append({ role: 'cat', text });
-      // The 3D cat's mouth runs on the clip's envelope: the audio plays here, not in Unity.
+    },
+    onCatLine: (text, clip) => {
+      setCatLine(text);
+      if (shownEarly.current[0] === text) shownEarly.current.shift();
+      else append({ role: 'cat', text });
+      // The 3D cat's mouth runs on the clip's envelope: the audio plays here, not in Unity. It is
+      // sent when the voice STARTS, never from onEarlyLine: there is nothing to lip-sync to yet.
       roomRef.current?.sentence(text, clip);
     },
     onMeta: meta => {
