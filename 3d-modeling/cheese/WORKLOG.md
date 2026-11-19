@@ -137,3 +137,51 @@ leave hard seams, so a `vertex_group_smooth` (factor 0.5, ×4) and a normalise f
 After: no Head weight below z 40 on the body, the hat 100 % Head, no leg weight on the beads. The
 sleeves come through the sit whole. Re-exported to Unity (`export_cheese_unity.py`) and the story
 plates re-rendered, since they carried the same tear since 16-11.
+
+## 2026-11-19 — the mouth that never opened, and the sofa he could not be seated on
+
+Two complaints from the live talk: his mouth does not match what he is saying, and he does not sit
+on the sofa properly. Both were real, both silent, and neither was in the model.
+
+1. **The lip sync drove the wrong axis, through the wrong pivot.** `Cheese_Mouth` is bone-parented
+   with its world matrix restored (17-11), which leaves its OBJECT ORIGIN at the cat's own origin,
+   half a metre below his face. Scaling that transform therefore MOVES the mouth instead of
+   opening it. Measured in the built Unity scene: at scale 0 the ellipsoid sat at the centre of his
+   skull, at 1 it stood 10 cm proud of the muzzle — so the lip sync pistoned a full-size black oval
+   in and out of his head, which from the room's one camera is either invisible or a flicker.
+   And the axis was wrong too: the FBX carries Blender's conversion in the object's ROTATION, not
+   in its vertices, so the height is local **Z** (2.8 cm) while local Y is the 1.8 cm depth. The
+   runtime scaled Y. Fixed on the Unity side — `CheeseImport` now hangs the mouth under
+   `Cheese_MouthPivot`, an empty at the geometry's centre, and that is what is scaled, on Z.
+   Verified by render: 0 / 0.12 / 0.45 / 1 give a mouth that grows 0 → 2.6 cm with its centre fixed
+   to the millimetre. If the mouth is ever re-exported, the clean fix is here: set its origin to
+   its own geometry in `export_cheese_unity.py` and the pivot becomes unnecessary.
+2. **`nocat` left the cushion pristine.** The backdrop was rendered with the cat removed from the
+   scene, so the sofa in the picture had no dent and no shadow in it; a 3D cat composited onto it
+   cannot read as sitting on it however exactly he is placed. `build_cheese_home.py nocat` now
+   keeps him in the room with `visible_camera = False`: the lens cannot see him, every other ray
+   can, and the seat carries his shadow again. Re-rendered `output/plates_nocat/sofa.png` →
+   `Saju/Assets/Art/2.environment/cheeseroom/`.
+
+How the placement was measured, since "he looks like he is floating" is not a number: build the
+Unity scene, render it at the plate's framing, render it again with the cat hidden, and take the
+difference — that is the 3D cat's silhouette. The drawn cat's silhouette is `plates_artist/sofa.png`
+minus the old (catless) `plates_nocat/sofa.png`. Then find the shift that maximises their overlap.
+He was 23 px — 29 mm — to the RIGHT of where he is drawn and exactly right vertically. The sideways
+error is the plate's own camera: it is aimed a little past him (`sofa`: cat at x 5.80, aim at 5.76)
+and the Unity room put him dead on the view axis. After the correction: 1 px.
+
+3. **The grade was eating the picture's own colour.** Measured once he was aligned on the plate to
+   the pixel (so the patches compared are the same patches of the same cat): the cushion is R−B +57
+   in the plate file and came out +45 on screen, his robe +78 → +60, his face +84 → +67. Neutral
+   tonemapping plus bloom at saturation 2 desaturates everything, including the photograph the room
+   IS — which is most of what made a correctly placed cat read as a grey model in a warm room.
+   Saturation 25 and exposure 0.12 reproduce the backdrop to within a point; the key/fill/rim were
+   cooled (1, 0.90, 0.75) and dropped to 0.85× because the previous tint, once the saturation was
+   right, turned his white paws and sleeves orange. Known compromise, written in the builder: the
+   drawn render has a very warm face (+84) and cooler white paws (+46), which one directional key
+   cannot do at once — a warm bounce aimed at the face is the next move.
+
+Still open, spotted while measuring: his WHISKERS render as dark dashes rather than fine white
+strands (thin single-sided strips on a Cull Off URP/Lit material, so half of them are shaded as
+back faces), and the atlas has no alpha to card them with. Cosmetic, a few pixels on a phone.

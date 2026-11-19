@@ -47,9 +47,15 @@ NO_RENDER = "norender" in argv
 # `cat=artist` renders the artist's delivered model (source/cat_artist_1611.blend) instead of the
 # procedural Cheese. Same call, fewer powers: no poses and no expressions — see artist_cat.py.
 CAT = artist_cat if "cat=artist" in argv else cheese_cat
-# `nocat` renders the room with NOBODY in it — the backdrop the Unity room needs behind the 3D
-# Cheese (export_cheese_unity.py). A plate with the painted cat still in it would put two cats in
-# the same room, and the live one has to be the one that moves.
+# `nocat` renders the room with nobody VISIBLE in it — the backdrop the Unity room needs behind
+# the 3D Cheese (export_cheese_unity.py). A plate with the painted cat still in it would put two
+# cats in the same room, and the live one has to be the one that moves.
+#
+# HE IS STILL THERE, THOUGH, WITH `visible_camera` OFF: the lens cannot see him, every other ray
+# can. Leaving him out altogether (which is what this did until 19-11) rendered a pristine, evenly
+# lit cushion, and the 3D cat was then composited onto a seat with no dent and no shadow in it —
+# which is most of why he read as hovering above the sofa however exactly he was placed. His cast
+# shadow belongs to the picture; only his body belongs to the engine.
 NO_CAT = "nocat" in argv
 os.makedirs(OUT, exist_ok=True)
 
@@ -677,7 +683,11 @@ def main():
         door = build_door(door_deg)  # +Z rotation takes the leaf (-X from the hinge) to -Y: out into the hallway
         aim(cam, target, vfov)
         face_to = Vector(cam)
-        root = None if NO_CAT else place_cat(pose, 'blink' if pose == 'loaf' else 'idle', Vector(spot), face_to)
+        root = place_cat(pose, 'blink' if pose == 'loaf' else 'idle', Vector(spot), face_to)
+        if NO_CAT:
+            for o in [root, *root.children_recursive]:
+                o.visible_camera = False      # casts and bounces, is not drawn
+            root = None                       # and no face variants: there is no face to crop
         bpy.context.view_layer.update()
         entry = {"file": f"{name}.png"}
         if NO_RENDER:
