@@ -23,6 +23,7 @@ import { formatCoins } from '../../coins/format';
 import { checkIn, fetchAttendance, type AttendanceStatus } from '../../tickets/api/attendance';
 import { PRAYER_COIN_ART } from '../../tickets/assets/art';
 import { JourneyHeroCard } from '../../journey/components/JourneyHeroCard';
+import { useLiveTalkSupported } from '../../story/liveTalkSupport';
 import { LectureSeriesCard } from '../../philosophy/components/LectureSeriesCard';
 import { FeatureCard } from '../../../shared/components/FeatureCard';
 import { NEWYEAR_2027, journeyEntryRoute } from '../../journey/data/journeys';
@@ -41,6 +42,9 @@ type Nav = NativeStackNavigationProp<RootStackParamList>;
 export const HomeScreen: React.FC = () => {
   const navigation = useNavigation<Nav>();
   const t = useT();
+  // The cat's story always opens; the "talk to him now" mic only when the server behind this
+  // build actually serves a live talk (production does not yet). See story/liveTalkSupport.
+  const liveTalk = useLiveTalkSupported();
   const lang = useLang();
   const [category, setCategory] = useState<string>('recommended');
   // Prayer Coins (10-15, the one currency) — the coin wallet. Null until the server has said.
@@ -215,7 +219,7 @@ export const HomeScreen: React.FC = () => {
           {showStory && (
             <StoryHeroCard
               onOpen={() => { sfx.select(); navigation.navigate('Story', { storyId: 'cheese' }); }}
-              onTalk={() => { sfx.select(); navigation.navigate('CatChat'); }}
+              onTalk={liveTalk ? () => { sfx.select(); navigation.navigate('CatChat'); } : undefined}
             />
           )}
           {/* Straight into My Room from Home (30-10, "메인화면에 개인실로 가는 것도 만들어줘"), not only

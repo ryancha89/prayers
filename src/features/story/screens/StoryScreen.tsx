@@ -19,11 +19,13 @@ import {
   type Shown, type StoryState,
 } from '../engine/storyEngine';
 import { storyTurn, type TurnError } from '../api/storyApi';
+import type { LiveError } from '../api/catLiveApi';
 import { useStoryStore } from '../store/storyStore';
 import * as voice from '../voice/storyVoice';
 import * as liveVoice from '../voice/liveVoice';
 import * as speech from '../voice/storySpeech';
 import { useLiveTalk } from '../voice/useLiveTalk';
+import { useLiveTalkSupported } from '../liveTalkSupport';
 import type { Beat, ProgressChoice, TurnResult } from '../types';
 
 const STORY = 'cheese';
@@ -62,6 +64,11 @@ export const StoryScreen: React.FC = () => {
   const voiceOn = useStoryStore(s => s.voice);
   const setVoice = useStoryStore(s => s.setVoice);
   const handsFree = useStoryStore(s => s.handsFree);
+  // Hands-free free talk is the ONE part of the story that needs `cat_chat/live`; the beats and
+  // typed free talk go through `stories/:story/turn`, which every server has. So on a server
+  // without the live route the switch goes away and the chapter plays exactly as it always did,
+  // by typing. See liveTalkSupport.
+  const liveTalk = useLiveTalkSupported();
   const setHandsFree = useStoryStore(s => s.setHandsFree);
   const bargeIn = useStoryStore(s => s.bargeIn);
   const setCatName = useStoryStore(s => s.setCatName);
@@ -73,7 +80,9 @@ export const StoryScreen: React.FC = () => {
   const [lastCat, setLastCat] = useState<Beat | null>(null);
   const [typed, setTyped] = useState(0);
   const [input, setInput] = useState('');
-  const [error, setError] = useState<{ kind: TurnError; text: string } | null>(null);
+  // Both halves report here: the scripted turn's TurnError and the live talk's LiveError, which
+  // has one more case ('unsupported' — the server has no live route at all).
+  const [error, setError] = useState<{ kind: TurnError | LiveError; text: string } | null>(null);
   const [expression, setExpression] = useState<Expression>('idle');
   const [logOpen, setLogOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -364,16 +373,16 @@ export const StoryScreen: React.FC = () => {
 
   // Hands-free runs only on a free-talk stretch; a beat, the title card or the end card stops it.
   useEffect(() => {
-    if (phase.kind !== 'free' || !handsFree) {
+    if (phase.kind !== 'free' || !handsFree || !liveTalk) {
       talkRef.current.stop();
       return;
     }
     if (!pendingJump.current) talkRef.current.start();
-  }, [phase.kind, handsFree, state.stage]);
+  }, [phase.kind, handsFree, liveTalk, state.stage]);
 
   // A turn that moved the story on: play that scene once his voice has stopped.
   useEffect(() => {
-    if (!handsFree) return;
+    if (!handsFree || !liveTalk) return;
     const id = setInterval(() => {
       const node = pendingJump.current;
       if (!node || !liveVoice.idle() || talkRef.current.state === 'thinking') return;
@@ -383,7 +392,7 @@ export const StoryScreen: React.FC = () => {
       show(jump(stateRef.current, node));
     }, 250);
     return () => clearInterval(id);
-  }, [handsFree, show, flash, t, catLabel]);
+  }, [handsFree, liveTalk, show, flash, t, catLabel]);
 
   const liveStatus = () => {
     if (talk.heard.trim()) return talk.heard;
@@ -441,11 +450,13 @@ export const StoryScreen: React.FC = () => {
           accessibilityRole="button" accessibilityLabel={t('story.log')}>
           <Icon name="book" size={18} color="#fff" />
         </Pressable>
-        <Pressable hitSlop={10} style={styles.roundBtn} onPress={() => { sfx.tap(); setHandsFree(!handsFree); }}
-          accessibilityRole="switch" accessibilityState={{ checked: handsFree }}
-          accessibilityLabel={t('story.handsFree')}>
-          <Icon name="mic" size={18} color={handsFree ? CAT_ORANGE : 'rgba(255,255,255,0.4)'} />
-        </Pressable>
+        {liveTalk && (
+          <Pressable hitSlop={10} style={styles.roundBtn} onPress={() => { sfx.tap(); setHandsFree(!handsFree); }}
+            accessibilityRole="switch" accessibilityState={{ checked: handsFree }}
+            accessibilityLabel={t('story.handsFree')}>
+            <Icon name="mic" size={18} color={handsFree ? CAT_ORANGE : 'rgba(255,255,255,0.4)'} />
+          </Pressable>
+        )}
         <Pressable hitSlop={10} style={styles.roundBtn} onPress={() => setVoice(!voiceOn)}
           accessibilityRole="switch" accessibilityState={{ checked: voiceOn }}
           accessibilityLabel={t(voiceOn ? 'story.voiceOff' : 'story.voiceOn')}>
@@ -478,12 +489,15 @@ export const StoryScreen: React.FC = () => {
               {error && (
                 <Pressable style={styles.errorRow} onPress={() => send(error.text)}>
                   <Text style={styles.errorText}>
-                    {t(error.kind === 'limit' ? 'story.limit' : error.kind === 'offline' ? 'story.offline' : 'story.error')}
+                    {t(error.kind === 'limit' ? 'story.limit'
+                      : error.kind === 'offline' ? 'story.offline'
+                      : error.kind === 'unsupported' ? 'story.noLiveTalk'
+                      : 'story.error')}
                   </Text>
                   {error.kind !== 'limit' && <Text style={styles.errorRetry}>{t('story.retry')}</Text>}
                 </Pressable>
               )}
-              {handsFree && (
+              {handsFree && liveTalk && (
                 <Pressable style={styles.liveRow} onPress={() => talk.interrupt()}
                   accessibilityRole="button" accessibilityLabel={t('cat.tapToCutIn')}>
                   {talk.state === 'listening' && <View style={styles.liveDot} />}

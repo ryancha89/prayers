@@ -8,6 +8,7 @@ import { CounselorGrid } from '../src/features/counselors/components/CounselorGr
 import { HomeHeader } from '../src/features/counselors/components/HomeHeader';
 import { useCoins } from '../src/features/coins/store/coinStore';
 import { useCounselorStats } from '../src/features/counselors/store/counselorStatsStore';
+import { noteLiveTalkMissing, resetLiveTalkSupport } from '../src/features/story/liveTalkSupport';
 
 const mockNavigate = jest.fn();
 jest.mock('@react-navigation/native', () => ({
@@ -51,6 +52,26 @@ afterEach(() => { if (tree) act(() => tree.unmount()); });
 const render = async () => {
   await act(async () => { tree = ReactTestRenderer.create(<HomeScreen />); });
 };
+
+it('takes the cat\'s mic off the card on a server with no live talk, and leaves his story', async () => {
+  // Production serves `stories/:story/turn` and not `cat_chat/live`, so the chapter must stay
+  // openable while the "talk to him now" mic goes away — not a dead button, and not a card that
+  // disappears with it (story/liveTalkSupport).
+  resetLiveTalkSupport();
+  await render();
+  const talk = () => tree.root.findAll(n =>
+    n.props.testID === 'home-story-cheese-talk' && typeof n.props.onPress === 'function');
+  const story = () => tree.root.findAll(n =>
+    n.props.testID === 'home-story-cheese' && typeof n.props.onPress === 'function');
+  expect(talk()).toHaveLength(1);
+
+  await act(async () => { noteLiveTalkMissing(); });
+  expect(talk()).toHaveLength(0);
+  expect(story()).toHaveLength(1);
+
+  await act(async () => { resetLiveTalkSupport(); });
+  expect(talk()).toHaveLength(1);
+});
 
 it('tabs 전체 · 스토리 · 사주 · 강의 · 명상: stories, lectures and meditation have tabs of their own', async () => {
   await render();

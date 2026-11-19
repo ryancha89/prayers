@@ -3,6 +3,7 @@ import { devlog } from '../../../shared/devlog';
 import type { Lang } from '../../../shared/i18n';
 import { apiHeaders } from '../../auth/api/headers';
 import { invalidateGameToken } from '../../auth/store/authStore';
+import { noteLiveTalkMissing, noteLiveTalkWorks } from '../liveTalkSupport';
 import type { Mood, StoryIntent, StoryStage } from '../types';
 
 /**
@@ -36,7 +37,8 @@ export type LiveEvent =
   | { kind: 'done' }
   | { kind: 'error'; error: string };
 
-export type LiveError = 'offline' | 'limit' | 'failed';
+/** `unsupported`: the server has no `cat_chat/live` route at all — see liveTalkSupport. */
+export type LiveError = 'offline' | 'limit' | 'failed' | 'unsupported';
 
 export interface LiveRequest {
   message: string;
@@ -137,9 +139,19 @@ export function liveTurn(req: LiveRequest, onEvent: (e: LiveEvent) => void): Liv
         result = await send(fresh);
       }
     }
-    if (result === null) return null;
+    if (result === null) {
+      noteLiveTalkWorks();
+      return null;
+    }
     if (result === 429) return 'limit';
     if (result === 0) return 'offline';
+    // 404/501 is not a turn that went wrong, it is a SERVER THAT DOES NOT HAVE THIS FEATURE —
+    // production is one of those. Told apart here so the app can stop offering it rather than
+    // show "something went wrong" to a player who would keep trying.
+    if (result === 404 || result === 501) {
+      noteLiveTalkMissing();
+      return 'unsupported';
+    }
     return 'failed';
   })();
 

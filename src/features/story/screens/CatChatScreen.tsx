@@ -14,6 +14,7 @@ import { useLang, useT } from '../../../shared/i18n';
 import { StoryScene } from '../components/StoryScene';
 import { UnityHost } from '../../counseling/components/UnityHost';
 import { useCheeseRoom } from '../unity/cheeseRoom';
+import { useLiveTalkSupported } from '../liveTalkSupport';
 import type { Expression } from '../data/plates';
 import { useStoryStore } from '../store/storyStore';
 import { talkSummary, type TalkSummary } from '../api/catLiveApi';
@@ -106,7 +107,10 @@ export const CatChatScreen: React.FC = () => {
       setSuggestions(meta.suggestions);
       if (meta.name && meta.name !== storedName) setCatName(meta.name);
     },
-    onError: kind => setError(t(kind === 'limit' ? 'story.limit' : kind === 'offline' ? 'story.offline' : 'story.error')),
+    onError: kind => setError(t(kind === 'limit' ? 'story.limit'
+      : kind === 'offline' ? 'story.offline'
+      : kind === 'unsupported' ? 'story.noLiveTalk'
+      : 'story.error')),
   });
 
   // THE 3D CAT (17-11). Unity is the cat on the sofa; this screen keeps the microphone, the words
@@ -135,7 +139,24 @@ export const CatChatScreen: React.FC = () => {
     return () => clearInterval(id);
   }, [mood]);
 
+  // A server with no `cat_chat/live` (production, today) cannot hold this talk at all. The entry
+  // on the home card is already hidden for it; this is for the way in that is left — a deep link,
+  // or a server that stopped answering between the card and here. Say so and keep the mic shut,
+  // rather than open it and let him fail to reply. See liveTalkSupport.
+  const supported = useLiveTalkSupported();
+  useEffect(() => {
+    if (!supported) {
+      talk.stop();
+      setError(t('story.noLiveTalk'));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [supported]);
+
   const begin = () => {
+    if (!supported) {
+      setError(t('story.noLiveTalk'));
+      return;
+    }
     sfx.select();
     startedAt.current = Date.now();
     talk.start();
