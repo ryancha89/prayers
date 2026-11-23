@@ -75,6 +75,81 @@ def image_of(mat):
     return None
 
 
+def clean_weights(meshes, armature, max_dist, max_influences):
+    """Drop each vertex's influences from distant bones, keep the strongest few, renormalise.
+
+    Pure data API: the vertex-group operators are all weight-paint-mode operators and cannot run in
+    `blender -b`. Distances are measured to the bone SEGMENT (head..tail), not to its head, or a
+    long bone like the spine looks far away from the ribs it drives.
+    """
+    from mathutils import Vector
+
+    bones = {}
+    for b in armature.data.bones:
+        bones[b.name] = (b.head_local.copy(), b.tail_local.copy())
+
+    for obj in meshes:
+        names = [g.name for g in obj.vertex_groups]
+        dropped = kept = 0
+        # group index -> the bone segment it drives (groups with no bone are dropped outright)
+        seg = {i: bones.get(n) for i, n in enumerate(names)}
+        per_group = {}          # group index -> [(vertex index, weight), …]
+        for v in obj.data.vertices:
+            co = v.co
+            scored = []
+            for g in v.groups:
+                s = seg.get(g.group)
+                if s is None or g.weight <= 0:
+                    continue
+                head, tail = s
+                ab = tail - head
+                t = 0.0 if ab.length_squared == 0 else max(0.0, min(1.0, (co - head).dot(ab) / ab.length_squared))
+                d = (co - (head + ab * t)).length
+                scored.append((g.group, g.weight, d))
+            near = [(gi, w) for gi, w, d in scored if d <= max_dist]
+            if not near and scored:
+                # Everything is far: keep the closest one rather than leave the vertex unweighted,
+                # which would pin it to the origin and stretch the mesh into the floor.
+                gi, w, _ = min(scored, key=lambda x: x[2])
+                near = [(gi, w)]
+            dropped += len(scored) - len(near)
+            near.sort(key=lambda x: -x[1])
+            near = near[:max_influences]
+            total = sum(w for _, w in near) or 1.0
+            kept += len(near)
+            for gi, w in near:
+                per_group.setdefault(gi, []).append((v.index, w / total))
+
+        # `VertexGroup.add(..., REPLACE)` only replaces that ONE group's value. It does not remove
+        # memberships in the groups filtered out above, so the old far-shoulder/fingertip weights
+        # survived this pass and still pulled sleeve vertices into metre-long spikes in Unity.
+        # Clear every old membership first, then rebuild exactly the filtered set.
+        vertex_indices = [v.index for v in obj.data.vertices]
+        for vg in obj.vertex_groups:
+            vg.remove(vertex_indices)
+        for gi, pairs in per_group.items():
+            vg = obj.vertex_groups[gi]
+            for vi, w in pairs:
+                vg.add([vi], w, 'REPLACE')
+        print(f'  {obj.name}: dropped {dropped} far influences, kept {kept}')
+
+
+def rigid_bind(obj, bone_name, vertex_indices):
+    """Bind a disconnected prop region rigidly to one bone.
+
+    Luna's star wheel and wrist ornaments live in the same Jewelry_Geo as her necklace. Nearest
+    body transfer assigns different spokes to hip/thigh/hand bones, so the wheel unfolds into long
+    bars as soon as the hand rises. A held prop must move as one piece with the hand.
+    """
+    if not vertex_indices:
+        return
+    for group in obj.vertex_groups:
+        group.remove(vertex_indices)
+    target = obj.vertex_groups.get(bone_name) or obj.vertex_groups.new(name=bone_name)
+    target.add(vertex_indices, 1.0, 'REPLACE')
+    print(f'  {obj.name}: rigid-bound {len(vertex_indices)} verts to {bone_name}')
+
+
 def main():
     bpy.ops.wm.open_mainfile(filepath=str(BLEND))
     MODEL.mkdir(parents=True, exist_ok=True)
@@ -122,6 +197,49 @@ def main():
     armature.name = 'Body'
     print(f'BONES {len(armature.data.bones)} root={[b.name for b in armature.data.bones if not b.parent]}')
 
+
+    # ⚠️ APPLY OBJECT SCALE FIRST — THE DELIVERY IS A CENTIMETRE RIG WEARING A 0.01 OBJECT SCALE.
+    # Every object in the blend sits at scale 0.01 and `Root_Character` is 102.75 units long: the
+    # fit shrank the objects instead of applying the scale. Exported that way, Unity gets an
+    # armature node at scale 0.01 with hundred-unit bones — she LOOKS right, because the two cancel
+    # out in the bind pose, and she COLLAPSES the moment a clip plays: f_char_003's curves are in
+    # metres, so her head lands at y 0.01 instead of 1.11 and the preview camera films her skirt.
+    # Nothing errors; the path check still reports 176/176, because the paths are fine and the
+    # UNITS are not.
+    #
+    # Applying scale puts the bone lengths in metres, which is also the space f_char_003's clips
+    # were authored in — the whole premise of borrowing her set.
+    bpy.ops.object.select_all(action='DESELECT')
+    for obj in meshes + [armature]:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = armature
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    assert abs(armature.scale.x - 1.0) < 1e-5, f'armature still at scale {armature.scale.x}'
+    root = armature.data.bones['Root_Character']
+    assert root.length < 10, f'Root_Character is {root.length:.1f} long — still a centimetre rig'
+    print(f'SCALE applied; Root_Character length {root.length:.3f} m')
+
+    # ⚠️ CLEAN THE TRANSFERRED WEIGHTS BEFORE EXPORT — THE SLEEVES SHATTER WITHOUT IT.
+    # The fit gives each new vertex the weights of the nearest old surface. Luna's garment reaches
+    # far past the body those weights came from (bell sleeves, a floor-length skirt, ribbons), so a
+    # handful of vertices latch onto a bone nowhere near them — a fingertip, the far shoulder. They
+    # sit still in the bind pose and FLY the moment that bone moves: her first preview sheets had a
+    # pink spike the length of her forearm crossing the frame, and the model measured perfectly
+    # while doing it.
+    #
+    # The cut is by DISTANCE, not by smoothing: `bpy.ops.object.vertex_group_smooth` needs a
+    # weight-paint context and refuses to run headless ("poll() failed, context is incorrect"), and
+    # distance is the more honest rule anyway — a vertex has no business being driven by a bone it
+    # is a metre away from. 0.45 m keeps a skirt panel bound to the leg it hangs from (measured at
+    # ~0.35 m on this dress) and drops anything reaching across the body.
+    clean_weights(meshes, armature, max_dist=0.45, max_influences=4)
+
+    jewelry = next(obj for obj in meshes if obj.name == 'Jewelry_Geo')
+    rigid_bind(jewelry, 'Hand_Jnt_R',
+               [v.index for v in jewelry.data.vertices if v.co.x < -0.25 and v.co.z < 1.10])
+    rigid_bind(jewelry, 'Hand_Jnt_L',
+               [v.index for v in jewelry.data.vertices if v.co.x > 0.25 and 1.05 < v.co.z < 1.20])
+
     # THE MESHES BECOME CHILDREN OF THE ARMATURE, so the FBX ROOT is the armature node.
     # Exported as siblings, Unity gets an extra node above the skeleton and f_char_003's clips —
     # which bind to "Root_Character/…" — hang one level too deep. f_char_003's own export has the
@@ -142,6 +260,13 @@ def main():
         object_types={'ARMATURE', 'MESH'},
         add_leaf_bones=False,          # a leaf per bone doubles the rig and breaks clip paths
         bake_anim=False,               # the clips come from f_char_003, not from here
+        # ⚠️ FBX_SCALE_ALL, AND IT ONLY MEANS "scale 1 in Unity" NOW THAT THE RIG IS IN METRES.
+        # The FBX file's own unit is centimetres, so the exporter has to put the 100 somewhere:
+        # with FBX_SCALE_NONE it lands on the armature NODE, and Unity imports a skeleton at scale
+        # 100 — her head then samples to y 111 instead of 1.11. FBX_SCALE_ALL writes it into the
+        # file's unit header instead, which Unity reads and cancels, leaving every node at 1.
+        # (Before the scale was applied, this same flag produced 0.01 — the mirror image of the
+        # same bug. The flag is not the fix; the rig being in metres is.)
         apply_scale_options='FBX_SCALE_ALL',
         path_mode='STRIP',             # Unity binds the textures itself, from 1.textures/
         mesh_smooth_type='FACE',

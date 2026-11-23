@@ -47,30 +47,60 @@ def main():
     ox0, ox1, oy0, oy1, oz0, oz1 = bounds(old_pts)
     print(f"old Luna: {len(old_meshes)} meshes, {len(old_pts)} verts, height {oz1 - oz0:.3f} m, {len(arm.data.bones)} bones")
 
-    # one source surface for the transfer: a joined copy of every old mesh, so each new vertex takes
-    # the weights of whatever old part is nearest (hair from hair, skirt from skirt, skin from skin)
-    bpy.ops.object.select_all(action='DESELECT')
-    copies = []
-    for o in old_meshes:
-        c = o.copy(); c.data = o.data.copy()
-        bpy.context.collection.objects.link(c)
-        copies.append(c)
-    for c in copies:
-        c.select_set(True)
-    bpy.context.view_layer.objects.active = copies[0]
-    bpy.ops.object.join()
-    src = bpy.context.view_layer.objects.active
-    src.name = "SOURCE_old_luna"
-    print(f"source surface: {len(src.data.vertices)} verts, {len(src.vertex_groups)} vertex groups")
+    old_by_name = {o.name: o for o in old_meshes}
 
-    # only WEIGHTED source vertices go in the tree: the old set has props (the lantern) with no
-    # groups at all, and a fallback that lands on one of those leaves the vertex pinned at the origin
-    weighted = [v for v in src.data.vertices if any(g.weight > 0 for g in v.groups)]
-    tree = kdtree.KDTree(len(weighted))
-    for i, v in enumerate(weighted):
-        tree.insert(src.matrix_world @ v.co, i)
-    tree.balance()
-    print(f"weighted source vertices: {len(weighted)}/{len(src.data.vertices)}")
+    def make_source(label, names):
+        """Join copies of only the semantically compatible old meshes into one transfer source.
+
+        Geometry proximity is not semantics: the old back hair is closer to the new face than the
+        old face is, and the old hand can be closer to a bell sleeve than the old sleeve. A single
+        all-body source therefore put hair bones on the face and fingertip bones on the dress.
+        """
+        bpy.ops.object.select_all(action='DESELECT')
+        copies = []
+        for name in names:
+            original = old_by_name[name]
+            copy = original.copy()
+            copy.data = original.data.copy()
+            bpy.context.collection.objects.link(copy)
+            copy.select_set(True)
+            copies.append(copy)
+        bpy.context.view_layer.objects.active = copies[0]
+        bpy.ops.object.join()
+        source = bpy.context.view_layer.objects.active
+        source.name = "SOURCE_" + label
+        weighted_vertices = [v for v in source.data.vertices if any(g.weight > 0 for g in v.groups)]
+        nearest = kdtree.KDTree(len(weighted_vertices))
+        for i, vertex in enumerate(weighted_vertices):
+            nearest.insert(source.matrix_world @ vertex.co, i)
+        nearest.balance()
+        print(f"source {label}: {len(source.data.vertices)} verts, "
+              f"{len(weighted_vertices)} weighted, {len(source.vertex_groups)} groups")
+        return source, weighted_vertices, nearest
+
+    cloth = [name for name in old_by_name if name.startswith(("CO_Bodice", "CO_Corset", "CO_Skirt", "CO_Sleeve"))]
+    sources = {
+        "face": make_source("face", ["Face_Geo"]),
+        "body": make_source("body", ["Body_Geo"]),
+        "hair": make_source("hair", ["HairF_Geo", "HairB_Geo", "CO_Hair_Long"]),
+        "cloth": make_source("cloth", cloth),
+        "feet": make_source("feet", ["Body_Geo", "CO_Anklets"]),
+    }
+    source_for_mesh = {
+        "Female_Anime_2_skin": "face",
+        "fantasy+dress+3d+model1": "body",
+        "fantasy+dress+3d+model.003": "hair",
+        "fantasy+dress+3d+model1_2.001": "cloth",
+        # Jewelry spans head, chest, arms and skirt. The old body is the stable spatial proxy for
+        # all of those regions; old decorative props include unweighted lantern pieces.
+        "fantasy+dress+3d+model.006": "body",
+        "fantasy+dress+3d+model.001": "hair",
+        "fantasy+dress+3d+model.002": "feet",
+    }
+
+    # A global tree is used only for the alignment score, never for assigning weights.
+    global_source, global_weighted, global_tree = make_source(
+        "alignment", [o.name for o in old_meshes if any(v.groups for v in o.data.vertices)])
 
     # the delivery
     with bpy.data.libraries.load(NEW, link=False) as (s, d):
@@ -136,10 +166,13 @@ def main():
     place(best_yaw)
     pts = world_pts(new_meshes)
     sample = pts[:: max(1, len(pts) // 4000)]
-    print(f"mean distance to the old Luna at that yaw: {sum(tree.find(p)[2] for p in sample) / len(sample) * 1000:.1f} mm")
+    print(f"mean distance to the old Luna at that yaw: "
+          f"{sum(global_tree.find(p)[2] for p in sample) / len(sample) * 1000:.1f} mm")
 
     # weights, then the armature
     for o in new_meshes:
+        source_name = source_for_mesh[o.name]
+        src, weighted, tree = sources[source_name]
         mod = o.modifiers.new('weights', 'DATA_TRANSFER')
         mod.object = src
         mod.use_vert_data = True
@@ -164,7 +197,8 @@ def main():
                 grp = o.vertex_groups.get(name) or o.vertex_groups.new(name=name)
                 grp.add([v.index], g.weight, 'REPLACE')
         still = sum(1 for v in o.data.vertices if sum(g.weight for g in v.groups) <= 1e-6)
-        print(f"  {o.name!r}: {len(o.vertex_groups)} groups, nearest-vertex fallback on {len(loose)}, unweighted {still}/{len(o.data.vertices)}")
+        print(f"  {o.name!r} <- {source_name}: {len(o.vertex_groups)} groups, "
+              f"nearest-vertex fallback on {len(loose)}, unweighted {still}/{len(o.data.vertices)}")
 
         # into the armature's own space, so no node scale is left behind
         o.data.transform(arm.matrix_world.inverted() @ o.matrix_world)
@@ -173,7 +207,8 @@ def main():
         o.matrix_parent_inverse = arm.matrix_world.inverted()
         o.modifiers.new('Armature', 'ARMATURE').object = arm
 
-    for o in old_meshes + [src]:
+    transfer_sources = [value[0] for value in sources.values()] + [global_source]
+    for o in old_meshes + transfer_sources:
         bpy.data.objects.remove(o, do_unlink=True)
 
     # the delivery's images point at the artist's own folders: repoint them at the PNGs beside the
