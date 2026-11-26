@@ -24,7 +24,12 @@ from mathutils import Vector, kdtree
 HERE = os.path.dirname(os.path.abspath(__file__))
 LUNA = os.path.dirname(HERE)
 OLD = os.path.join(LUNA, "source", "luna_base.blend")
-NEW = os.path.join(LUNA, "source", "artist_1611", "luna_artist_1611.blend")
+# The artist's own file points every texture at `//../Spp/Texture/Luna/`, a folder that exists only
+# on their machine, so Blender draws the whole model magenta when you open it. The geometry is fine
+# — this pipeline never read those paths — but a relinked copy (same meshes, images packed in) is
+# the better source to build from, and LUNA_ARTIST_BLEND selects it.
+NEW = os.environ.get("LUNA_ARTIST_BLEND") or os.path.join(
+    LUNA, "source", "artist_1611", "luna_artist_1611.blend")
 
 argv = sys.argv[sys.argv.index("--") + 1:]
 OUT_BLEND, OUT_FBX = argv[0], argv[1]
